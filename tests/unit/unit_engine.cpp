@@ -1,5 +1,6 @@
 // yanas net unit tests — Engine group
 #include "unit_tests.hpp"
+#include <algorithm>
 
 static void TestTopologyCaps() {
   Topology t;
@@ -72,6 +73,91 @@ static void TestEngineBasics() {
   CHECK(same == 3);
   CHECK(order.size() == 3);
   CHECK(order[0] < order[1] && order[1] < order[2]);
+}
+
+static void TestEventQueueOrder() {
+  // Differential test for the timing wheel: pop order must be exactly the old
+  // heap order (ascending time, then ascending seq), including events far past
+  // the wheel horizon.
+  struct TagEvent : Event {
+    void Execute(Engine &) override {}
+    const char *Name() const override { return "tag"; }
+  };
+  struct Rec {
+    uint64_t time;
+    uint64_t seq;
+  };
+  EventQueue q;
+  std::vector<Rec> expected;
+  uint32_t rng = 20261220u;
+  auto next = [&rng]() {
+    rng = rng * 1664525u + 1013904223u;
+    return rng;
+  };
+  for (int i = 0; i < 800; ++i) {
+    auto ev = std::make_unique<TagEvent>();
+    // three quarters inside the 2^24 ns wheel horizon, the rest far beyond it
+    ev->time = (next() % 4u == 0) ? (uint64_t(next()) * 1000ull)
+                                  : uint64_t(next() % (1u << 20));
+    ev->seq = uint64_t(i);
+    expected.push_back({ev->time, ev->seq});
+    q.Push(std::move(ev));
+  }
+  std::sort(expected.begin(), expected.end(), [](const Rec &a, const Rec &b) {
+    return a.time != b.time ? a.time < b.time : a.seq < b.seq;
+  });
+  CHECK(q.Size() == expected.size());
+  std::size_t pops = 0;
+  std::size_t mismatches = 0;
+  while (!q.Empty()) {
+    const Event *top = q.Top();
+    std::unique_ptr<Event> ev = q.Pop();
+    if (pops >= expected.size() || !ev || !top || ev->time != expected[pops].time ||
+        ev->seq != expected[pops].seq || top->seq != ev->seq)
+      ++mismatches;
+    ++pops;
+  }
+  CHECK(mismatches == 0);
+  CHECK(pops == expected.size());
+  CHECK(q.Empty() && q.Size() == 0);
+  CHECK(q.Pop() == nullptr && q.Top() == nullptr);
+
+  // An event scheduled behind the cursor (what discarding a cancelled event
+  // can cause) must still come out first.
+  EventQueue back;
+  auto late = std::make_unique<TagEvent>();
+  late->time = 50;
+  late->seq = 0;
+  back.Push(std::move(late));
+  auto far = std::make_unique<TagEvent>();
+  far->time = 500000;
+  far->seq = 1;
+  back.Push(std::move(far));
+  CHECK(back.Pop()->time == 50);
+  auto past = std::make_unique<TagEvent>();
+  past->time = 20;
+  past->seq = 2;
+  back.Push(std::move(past));
+  CHECK(back.Top()->time == 20);
+  CHECK(back.Pop()->time == 20);
+  CHECK(back.Pop()->time == 500000);
+  CHECK(back.Empty());
+
+  // Clear must drop both the wheel and the overflow heap.
+  EventQueue reused;
+  for (int i = 0; i < 10; ++i) {
+    auto ev = std::make_unique<TagEvent>();
+    ev->time = uint64_t(i) * (i % 2 ? 1ull : 100000000ull);
+    ev->seq = uint64_t(i);
+    reused.Push(std::move(ev));
+  }
+  reused.Clear();
+  CHECK(reused.Empty() && reused.Size() == 0 && reused.Top() == nullptr);
+  auto again = std::make_unique<TagEvent>();
+  again->time = 7;
+  again->seq = 0;
+  reused.Push(std::move(again));
+  CHECK(reused.Pop()->time == 7);
 }
 
 static void TestTopologyBuilder() {
@@ -798,6 +884,7 @@ void RunEngineTests()
   TestEventPool();
   TestEventPooling();
   TestEngineBasics();
+  TestEventQueueOrder();
   TestTopologyBuilder();
   TestPcapCaps();
   TestJsonRoundTrip();
