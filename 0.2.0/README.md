@@ -1,15 +1,15 @@
-# yanas net 0.2.0 development
+# yanas net 0.2.0 / 0.2.1 development
 
 This directory is the entry point for the **0.2.0 development** line of yanas net DCN.
 
 - Status: active development
 - Source branch: [`0.2.0`](https://github.com/yagma-tunita/yanas-net-dcn/tree/0.2.0)
 - Base release: [`v0.1.0-beta`](https://github.com/yagma-tunita/yanas-net-dcn/releases/tag/v0.1.0-beta)
-- Current version: `0.2.0` (development)
+- Current branch version: `0.2.1` (development)
 
 ## Focus of 0.2.0
 
-0.2.0 is a **simulator-foundation** release, not yet the data-center topology
+0.2.x is a **simulator-foundation** line, not yet the data-center topology
 release. The current plan is:
 
 1. Scale and performance: larger topologies, event throughput and bounded memory.
