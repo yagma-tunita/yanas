@@ -60,6 +60,11 @@ void Event::operator delete(void *p, std::size_t) noexcept
     Event::operator delete(p);
 }
 
+const char *Event::Name() const
+{
+    return "event";
+}
+
 namespace EventStats
 {
     std::size_t PooledLive()
