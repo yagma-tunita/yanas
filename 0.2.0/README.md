@@ -24,17 +24,22 @@ release. The current plan is:
 
 ## Current progress
 
-- Central command catalog (single source for help, search, suggestions and completion)
-- Typed experiment spec for devices, ports, links, switch STP options, routes
-  and port queues (`portQueues` JSON round-trip)
-- Version metadata and Windows installer metadata bumped to 0.2.0
-- Per-port egress FIFO queue foundation: service rate, packet/byte capacity,
-  ECN threshold/marking, drop/byte/max-depth counters and queue delay metrics
-- Deterministic UDP flow generator (`udp-flow`) and counters-only sink
-  (`udp-sink`)
-- Existing 0.1.0 protocol surface remains available on the `0.2.0` branch
-- Last verified on the branch: 1977 unit checks, 225 Windows scenarios,
-  Linux scenarios and golden tests
+- Hardware foundation (2026-12): nanosecond time base, link rate/wire
+  serialization, per-port byte-served queues, multi-queue SP/WRR scheduling,
+  RED/WRED and ECN marking, PFC (IEEE 802.1Qbb), switch fabric delay/speedup,
+  shared switch buffer pool, NIC rate cap, link BER/FCS drops, link/queue
+  utilization and latency metrics, hardware fault model (port/device down,
+  timed faults, MTBF) and scene/state persistence.
+- Performance pass (0.2.1): slab event pool, pooled Ethernet frames with
+  intrusive `FramePtr`, hierarchical timing wheel event queue, O(1) device
+  lookup, pre-reserved state JSON, hoisted engine loop check.
+- Refactoring: command modules + dispatch table, typed experiment spec
+  (devices/ports/links/switches/routes/queues), central command catalog,
+  topic-split unit tests, JSON hardware helpers, grouped port state.
+- Existing 0.1.0 protocol surface remains available on the `0.2.0` branch.
+- Version on the active branch: `0.2.1` development.
+- Local check after review: 2593+ unit checks (ASan/UBSan), Linux scenarios,
+  golden, fuzz, pcap, soak, perf and Windows 239 scenarios pass.
 
 ## Source of truth
 
