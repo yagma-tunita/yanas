@@ -170,8 +170,9 @@ else
     status=1
 fi
 
+ver=$(tr -d '\r\n' < VERSION)
 out=$(printf 'show version\nquit\n' | ./ysn 2>&1)
-if printf '%s' "$out" | grep -q '0.1.0'; then
+if printf '%s' "$out" | grep -q "$ver"; then
     echo "PASS  cli version"
 else
     echo "FAIL  cli version"
