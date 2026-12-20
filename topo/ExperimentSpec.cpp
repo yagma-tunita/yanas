@@ -87,4 +87,11 @@ void AppendTopologyCommands(const ExperimentSpec &spec,
                            std::to_string(q.redMax) + " " + prob.str());
         }
     }
+
+    for(const TrafficMatrixSpec &m : spec.trafficMatrices)
+        cmds.push_back("traffic-matrix " + m.mode + " " +
+                       std::to_string(m.count) + " " +
+                       std::to_string(m.size) + " " +
+                       std::to_string(m.interval) + " " +
+                       std::to_string(m.port));
 }

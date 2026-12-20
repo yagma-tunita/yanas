@@ -39,6 +39,7 @@
 
 void PrintCheatSheet();
 void PrintTopologyTree(Topology &topo, const std::string &root);
+void PrintExperimentReport(CommandContext &ctx, const std::string &format);
 
 namespace
 {
@@ -368,7 +369,7 @@ namespace
             || c == "cheatsheet" || c == "quickstart" || c == "cheat"
             || c == "about" || c == "info"
             || c == "draw" || c == "tree" || c == "topology"
-            || c == "report" || c == "check" || c == "lint";
+            || c == "report" || c == "experiment-report" || c == "check" || c == "lint";
     }
 
     const char *ExampleFor(const std::string &c)
@@ -915,6 +916,13 @@ namespace
             LintTopology(*ctx.topo, strict, std::cout);
             return;
         }
+        if (c == "experiment-report")
+        {
+            if (t.size() > 2)
+                throw std::invalid_argument("experiment-report [csv|json]");
+            PrintExperimentReport(ctx, t.size() == 2 ? t[1] : "csv");
+            return;
+        }
         if (c == "report")
         {
             if (t.size() != 1)
@@ -1278,6 +1286,133 @@ std::string StateDigest(Topology &topo, Engine &engine)
         seen.insert(start);
         std::cout << DeviceName(topo, start) << " [" << DeviceKindName(start) << "]\n";
         PrintTreeChildren(topo, start, "", seen);
+    }
+
+    struct ExperimentMetrics
+    {
+        uint64_t time = 0;
+        std::size_t devices = 0;
+        std::size_t links = 0;
+        uint64_t rxFrames = 0;
+        uint64_t txFrames = 0;
+        uint64_t portDrops = 0;
+        uint64_t linkFrames = 0;
+        uint64_t linkBytes = 0;
+        uint64_t linkDrops = 0;
+        uint64_t linkBusyNs = 0;
+        uint64_t queueDepth = 0;
+        uint64_t queueBytes = 0;
+        uint64_t queueDrops = 0;
+        uint64_t redDrops = 0;
+        uint64_t ecnMarks = 0;
+        uint64_t queueServed = 0;
+        uint64_t queueDelaySum = 0;
+        uint64_t queueDelayMax = 0;
+        uint64_t pfcSent = 0;
+        uint64_t pfcReceived = 0;
+        uint64_t udpSinkPackets = 0;
+        uint64_t udpSinkBytes = 0;
+    };
+
+    ExperimentMetrics CollectExperimentMetrics(Topology &topo, Engine &engine)
+    {
+        ExperimentMetrics m;
+        m.time = engine.Now();
+        m.devices = topo.devices.size();
+        m.links = topo.links.size();
+        for (const auto &kv : topo.devices)
+        {
+            const Device *d = kv.second.get();
+            const EndDevice *ed = dynamic_cast<const EndDevice *>(d);
+            if (ed)
+            {
+                m.udpSinkPackets += ed->udpSinkPackets;
+                m.udpSinkBytes += ed->udpSinkBytes;
+            }
+            for (const Port *p : d->portList)
+            {
+                m.rxFrames += p->counters.rx;
+                m.txFrames += p->counters.tx;
+                m.portDrops += p->counters.drop;
+                if (p->link)
+                {
+                    const int side = p->link->A == p ? 0 : 1;
+                    m.linkFrames += p->link->frames[side];
+                    m.linkBytes += p->link->bytes[side];
+                    m.linkDrops += p->link->drops[side];
+                    m.linkBusyNs += p->link->busyTicks[side];
+                }
+                for (const Port::PortQueue &q : p->queue.list)
+                {
+                    m.queueDepth += q.frames.size();
+                    m.queueBytes += q.bytes;
+                    m.queueDrops += q.drops;
+                    m.redDrops += q.redDrops;
+                    m.ecnMarks += q.ecnMarks;
+                    m.queueServed += q.served;
+                    m.queueDelaySum += q.delaySum;
+                    if (q.delayMax > m.queueDelayMax)
+                        m.queueDelayMax = q.delayMax;
+                }
+                m.pfcSent += p->pfc.sent;
+                m.pfcReceived += p->pfc.received;
+            }
+        }
+        return m;
+    }
+
+    void PrintExperimentReport(CommandContext &ctx, const std::string &format)
+    {
+        if (!ctx.topo || !ctx.engine)
+            return;
+        if (format != "csv" && format != "json")
+            throw std::invalid_argument("experiment-report format must be csv or json");
+        ExperimentMetrics m = CollectExperimentMetrics(*ctx.topo, *ctx.engine);
+        const double throughput = m.time
+            ? double(m.linkBytes) * 8.0e9 / double(m.time) : 0.0;
+        const double avgDelay = m.queueServed
+            ? double(m.queueDelaySum) / double(m.queueServed) : 0.0;
+        if (format == "csv")
+        {
+            std::cout << "time_ns,devices,links,rx_frames,tx_frames,port_drops,"
+                         "link_frames,link_bytes,link_drops,link_busy_ns,throughput_bps,"
+                         "queue_depth_packets,queue_bytes,queue_drops,red_drops,ecn_marks,"
+                         "queue_served,avg_queue_delay_ns,max_queue_delay_ns,"
+                         "pfc_sent,pfc_received,udp_sink_packets,udp_sink_bytes\n";
+            std::cout << m.time << "," << m.devices << "," << m.links << ","
+                      << m.rxFrames << "," << m.txFrames << "," << m.portDrops << ","
+                      << m.linkFrames << "," << m.linkBytes << "," << m.linkDrops << ","
+                      << m.linkBusyNs << "," << throughput << ","
+                      << m.queueDepth << "," << m.queueBytes << "," << m.queueDrops << ","
+                      << m.redDrops << "," << m.ecnMarks << "," << m.queueServed << ","
+                      << avgDelay << "," << m.queueDelayMax << ","
+                      << m.pfcSent << "," << m.pfcReceived << ","
+                      << m.udpSinkPackets << "," << m.udpSinkBytes << "\n";
+            return;
+        }
+        std::cout << "{\"time\":" << m.time
+                  << ",\"devices\":" << m.devices
+                  << ",\"links\":" << m.links
+                  << ",\"rxFrames\":" << m.rxFrames
+                  << ",\"txFrames\":" << m.txFrames
+                  << ",\"portDrops\":" << m.portDrops
+                  << ",\"linkFrames\":" << m.linkFrames
+                  << ",\"linkBytes\":" << m.linkBytes
+                  << ",\"linkDrops\":" << m.linkDrops
+                  << ",\"linkBusyNs\":" << m.linkBusyNs
+                  << ",\"throughputBps\":" << throughput
+                  << ",\"queueDepthPackets\":" << m.queueDepth
+                  << ",\"queueBytes\":" << m.queueBytes
+                  << ",\"queueDrops\":" << m.queueDrops
+                  << ",\"redDrops\":" << m.redDrops
+                  << ",\"ecnMarks\":" << m.ecnMarks
+                  << ",\"queueServed\":" << m.queueServed
+                  << ",\"avgQueueDelayNs\":" << avgDelay
+                  << ",\"maxQueueDelayNs\":" << m.queueDelayMax
+                  << ",\"pfcSent\":" << m.pfcSent
+                  << ",\"pfcReceived\":" << m.pfcReceived
+                  << ",\"udpSinkPackets\":" << m.udpSinkPackets
+                  << ",\"udpSinkBytes\":" << m.udpSinkBytes << "}\n";
     }
 
     void PrintReport(CommandContext &ctx)

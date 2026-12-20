@@ -261,6 +261,7 @@ namespace
         { "about", "about (alias: info)" },
         { "draw", "draw [root-device] (aliases: tree, topology)" },
         { "report", "report (topology tree, protocols, state, digest)" },
+        { "experiment-report", "experiment-report [csv|json]" },
         { "check", "check [--strict] (alias: lint)" },
         { "clear", "clear" },
         { "quit", "quit | exit" },

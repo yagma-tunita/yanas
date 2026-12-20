@@ -66,6 +66,15 @@ struct QueueSpec
     double redMaxP = 0.0;
 };
 
+struct TrafficMatrixSpec
+{
+    std::string mode = "all";
+    uint32_t count = 1;
+    uint32_t size = 64;
+    uint64_t interval = 1;
+    uint16_t port = 5000;
+};
+
 struct ExperimentSpec
 {
     std::vector<DeviceSpec> devices;
@@ -75,6 +84,7 @@ struct ExperimentSpec
     std::vector<RouteSpec> routes;
     std::vector<RouteSpec> routes6;
     std::vector<QueueSpec> queues;
+    std::vector<TrafficMatrixSpec> trafficMatrices;
 };
 
 void AppendTopologyCommands(const ExperimentSpec &spec,

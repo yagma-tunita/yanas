@@ -44,6 +44,7 @@
 #include <string>
 
 #include <vector>
+#include <map>
 
 #include <stdexcept>
 
@@ -184,7 +185,9 @@ static void PrintUsage(const char *prog)
               << "      --report        topology/protocol/state report\n"
               << "      --check         lint topology (add --strict for warnings)\n"
               << "      --expect-digest <hex>  fail if the state digest differs\n"
-              << "  -f, --file <path>   run a scene/script file\n\n"
+              << "  -f, --file <path>   run a scene/script file\n"
+              << "      --param name=value  substitute {{name}} in a .txt script\n"
+              << "      --sweep name=v1,v2,...  run script per value, emit CSV metrics\n\n"
               << "Files:\n"
               << "  .yn / .json   load a scene (topology)\n"
               << "  .lua          run a Lua script\n"
@@ -317,8 +320,122 @@ static void RunInteractive(CommandContext &ctx)
     }
     LineEditor::SaveHistory(hist);
 }
+static std::string ApplyParams(const std::string &line,
+                                 const std::map<std::string, std::string> &params)
+{
+    std::string out = line;
+    for(const auto &kv : params)
+    {
+        const std::string token = "{{" + kv.first + "}}";
+        std::size_t pos = 0;
+        while((pos = out.find(token, pos)) != std::string::npos)
+        {
+            out.replace(pos, token.size(), kv.second);
+            pos += kv.second.size();
+        }
+    }
+    return out;
+}
+static bool ParseAssignment(const std::string &text, std::string &name, std::string &value)
+{
+    std::size_t eq = text.find('=');
+    if(eq == std::string::npos || eq == 0 || eq + 1 >= text.size())
+        return false;
+    name = text.substr(0, eq);
+    value = text.substr(eq + 1);
+    return true;
+}
+static int RunSweep(const std::string &file,
+                    const std::map<std::string, std::string> &baseParams,
+                    const std::string &name, const std::vector<std::string> &values,
+                    bool keepGoing)
+{
+    if(EndsWith(file, ".yn") || EndsWith(file, ".json") || EndsWith(file, ".lua"))
+    {
+        std::cerr << "error: --sweep supports line-command scripts only\n";
+        return 2;
+    }
+    std::ifstream in(file);
+    if(!in)
+    {
+        std::cerr << "error: cannot open '" << file << "'\n";
+        return 1;
+    }
+    std::vector<std::string> lines;
+    std::string line;
+    while(std::getline(in, line))
+    {
+        if(!line.empty() && line.back() == '\r')
+            line.pop_back();
+        lines.push_back(line);
+    }
+    int status = 0;
+    bool header = false;
+    for(const std::string &value : values)
+    {
+        auto params = baseParams;
+        params[name] = value;
+        Engine engine;
+        Topology topo;
+        topo.SetEngine(&engine);
+        std::signal(SIGINT, OnSigint);
+        engine.shouldStop = []() -> bool
+        {
+            if(g_sigint)
+            {
+                g_sigint = 0;
+                return true;
+            }
+            return false;
+        };
+        CommandContext ctx;
+        ctx.engine = &engine;
+        ctx.topo = &topo;
+        bool ok = true;
+        for(std::size_t i = 0; i < lines.size(); ++i)
+        {
+            CmdResult r = RunCaptured(ctx, ApplyParams(lines[i], params));
+            if(!r.ok)
+            {
+                std::cerr << file << ":" << (i + 1) << ": error: " << r.err << "\n";
+                ok = false;
+                status = 1;
+                if(!keepGoing)
+                    break;
+            }
+            if(ctx.quit)
+                break;
+        }
+        CmdResult metrics = ok ? RunCaptured(ctx, "experiment-report csv")
+                               : CmdResult{};
+        std::string metricsHeader, metricsRow;
+        if(metrics.ok)
+        {
+            std::size_t nl = metrics.out.find('\n');
+            if(nl != std::string::npos)
+            {
+                metricsHeader = metrics.out.substr(0, nl);
+                std::size_t second = metrics.out.find('\n', nl + 1);
+                metricsRow = metrics.out.substr(nl + 1,
+                    second == std::string::npos ? std::string::npos : second - nl - 1);
+            }
+        }
+        if(!header && !metricsHeader.empty())
+        {
+            std::cout << "param,value,ok," << metricsHeader << "\n";
+            header = true;
+        }
+        if(ok && !metricsRow.empty())
+            std::cout << name << "," << value << ",1," << metricsRow << "\n";
+        else
+            std::cout << name << "," << value << ",0\n";
+        std::cout.flush();
+    }
+    return status;
+}
 static int RunFile(Engine &engine, CommandContext &ctx, const std::string &file, bool allowLua,
-                   bool keepGoing, bool quiet, Reporter &rep)
+                   bool keepGoing, bool quiet, Reporter &rep,
+                   const std::map<std::string, std::string> *params = nullptr)
 {
     if(EndsWith(file, ".lua"))
     {
@@ -421,9 +538,10 @@ static int RunFile(Engine &engine, CommandContext &ctx, const std::string &file,
             allOk = false;
             break;
         }
-        CmdResult r = RunCaptured(ctx, line);
+        const std::string expanded = params ? ApplyParams(line, *params) : line;
+        CmdResult r = RunCaptured(ctx, expanded);
         if(rep.json || rep.hasLog)
-            rep.record(CmdJson(lineNo, line, r));
+            rep.record(CmdJson(lineNo, expanded, r));
         if(!rep.json)
         {
             std::cout << r.out;
@@ -597,6 +715,9 @@ int main(int argc, char **argv)
     bool check = false;
     bool strict = false;
     std::string expectDigest;
+    std::map<std::string, std::string> runParams;
+    std::string sweepName;
+    std::vector<std::string> sweepValues;
     for(int i = 1; i < argc; ++i)
     {
         std::string a = argv[i];
@@ -645,6 +766,54 @@ int main(int argc, char **argv)
                 return 2;
             }
             expectDigest = argv[++i];
+        }
+        else if(a == "--param")
+        {
+            if(i + 1 >= argc)
+            {
+                std::cerr << "error: --param needs name=value\\n";
+                return 2;
+            }
+            std::string n, v;
+            if(!ParseAssignment(argv[++i], n, v))
+            {
+                std::cerr << "error: --param expects name=value\\n";
+                return 2;
+            }
+            runParams[n] = v;
+        }
+        else if(a == "--sweep")
+        {
+            if(i + 1 >= argc)
+            {
+                std::cerr << "error: --sweep needs name=v1,v2,...\\n";
+                return 2;
+            }
+            std::string arg = argv[++i];
+            std::size_t eq = arg.find('=');
+            if(eq == std::string::npos || eq == 0 || eq + 1 >= arg.size() || !sweepName.empty())
+            {
+                std::cerr << "error: --sweep expects one name=v1,v2,...\\n";
+                return 2;
+            }
+            sweepName = arg.substr(0, eq);
+            std::string rest = arg.substr(eq + 1);
+            std::size_t start = 0;
+            while(start <= rest.size())
+            {
+                std::size_t comma = rest.find(',', start);
+                std::string v = rest.substr(start,
+                    comma == std::string::npos ? std::string::npos : comma - start);
+                if(v.empty())
+                {
+                    std::cerr << "error: --sweep has an empty value\\n";
+                    return 2;
+                }
+                sweepValues.push_back(v);
+                if(comma == std::string::npos)
+                    break;
+                start = comma + 1;
+            }
         }
         else if(a == "--log")
         {
@@ -731,6 +900,20 @@ int main(int argc, char **argv)
         std::cerr << "error: multiple files require --jobs\\n";
         return 2;
     }
+    if(!sweepName.empty())
+    {
+        if(!haveFile)
+        {
+            std::cerr << "error: --sweep requires a file\\n";
+            return 2;
+        }
+        if(json || forceInteractive || jobs > 0 || report || check || digest || !expectDigest.empty())
+        {
+            std::cerr << "error: --sweep cannot be combined with --json/-i/--jobs/--report/--check/--digest\\n";
+            return 2;
+        }
+        return RunSweep(file, runParams, sweepName, sweepValues, keepGoing);
+    }
     ctx.quiet = quiet;
     if(jobs > 0)
     {
@@ -781,7 +964,8 @@ int main(int argc, char **argv)
     int status = 0;
     try
     {
-        status = RunFile(engine, ctx, file, allowLua, keepGoing, quiet, rep);
+        status = RunFile(engine, ctx, file, allowLua, keepGoing, quiet, rep,
+                         runParams.empty() ? nullptr : &runParams);
     }
     catch(const std::exception &e)
     {

@@ -1871,6 +1871,21 @@ bool ParseConfigJson(const std::string &path, std::vector<std::string> &cmds,
         }
     }
 
+    const JVal *trafficMatrix = root.Get("trafficMatrix");
+    if(trafficMatrix && trafficMatrix->type == JVal::Arr)
+    {
+        for(const auto &m : trafficMatrix->arr)
+        {
+            TrafficMatrixSpec ms;
+            ms.mode = m.S("mode", "all");
+            ms.count = uint32_t(m.N("count", 1));
+            ms.size = uint32_t(m.N("size", 64));
+            ms.interval = uint64_t(m.N("interval", 1));
+            ms.port = uint16_t(m.N("port", 5000));
+            spec.trafficMatrices.push_back(std::move(ms));
+        }
+    }
+
     AppendTopologyCommands(spec, cmds);
 
     ForEachJsonEntry(root, "switchHw", [&](const JVal &s) {

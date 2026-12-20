@@ -877,7 +877,7 @@ creates `lab.txt`, `README.md`, `.gitignore`, and `.ysn-project`.
 
 Options: `-h/--help`, `--version`, `--features`, `-q/--quiet`,
 `--keep-going`, `--no-lua`, `-i/--interactive`, `--json`, `--log <file>`,
-`--digest`, `--expect-digest <hex>`, `--report`, `--check`, `--strict`, `--trace <file>`, `--jobs <n>`, `-f/--file <path>`. Files are chosen by extension: `.yn`/`.json` scene,
+`--digest`, `--expect-digest <hex>`, `--report`, `--check`, `--strict`, `--trace <file>`, `--jobs <n>`, `--param <name>=<value>`, `--sweep <name>=<v1,v2,...>`, `-f/--file <path>`. Files are chosen by extension: `.yn`/`.json` scene,
 `.lua` script, otherwise a `.txt` line-command script.
 
 `--jobs N file1 file2...` runs independent scenarios in parallel child processes
@@ -885,7 +885,7 @@ and prints results in input order; a failing scenario makes the batch fail.
 `--trace` writes a deterministic JSONL event trace (time, seq, event name).
 `--check` lints duplicate IPs/MACs, dead ports, unreachable next hops, protocol
 state, and disconnections (`--strict` treats warnings as failures);
-`--report` prints topology/protocol/state plus the digest; `--digest` prints a
+`--param` substitutes `{{name}}` in a `.txt` script; `--sweep` runs the script once per comma-separated value and prints a CSV row of experiment metrics per run (`examples/templates/experiment_sweep.txt`). `experiment-report [csv|json]` emits deterministic aggregate throughput, loss, queue depth/delay, ECN/PFC and UDP sink metrics. `--report` prints topology/protocol/state plus the digest; `--digest` prints a
 deterministic SHA-256 of the final simulation state;
 `--expect-digest` exits non-zero on mismatch. `tests/golden/corpus.txt` and
 `tests/golden/traces.txt` are the cross-platform state/trace golden corpora
@@ -995,6 +995,7 @@ udp-flow   <device> <dst> <dport> <count> <size> <interval>
 udp-flow-stop <device>
 udp-flow-status <device>
 traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]
+experiment-report [csv|json]
 multicast-send <device> <group> <dport> <text...> # send IPv4 multicast
 igmp-join  <device> <group>                    # join a multicast group
 igmp-leave <device> <group>                    # leave a multicast group

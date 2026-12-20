@@ -9,6 +9,11 @@ All notable changes to yanas net are recorded here.
 - `traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]` builds
   deterministic all-to-all, ring, or hotspot flow matrices over IPv4 hosts.
 - Traffic matrix scenario and multi-flow unit coverage.
+- `experiment-report [csv|json]` aggregate metrics: throughput, loss,
+  queue depth/delay, RED/ECN, PFC and UDP sink counters.
+- CLI `--param name=value` substitutes `{{name}}` in `.txt` scripts and
+  `--sweep name=v1,v2,...` runs one scenario per value, emitting CSV metrics
+  with an `ok` column (`examples/templates/experiment_sweep.txt`).
 - `v0.2.1` is frozen as the hardware/performance baseline; main exposes the
   0.2.1 version folder.
 

@@ -4154,8 +4154,10 @@ Conventions:
   id, destination, count, size, interval and status; `udp-flow-status` lists all.
 - Added `traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]`
   deterministic flow-matrix builder over IPv4 end devices (all-to-all cap 4096).
-- Added multi-flow unit coverage and `tests/traffic_matrix` scenario; version
-  bumped to 0.2.2 development.
+- Added multi-flow unit coverage and `tests/traffic_matrix` scenario.
+- Added `experiment-report [csv|json]` aggregate metrics (throughput, loss,
+  queue depth/delay, RED/ECN, PFC, UDP sink counters) and CLI `--param` /
+  `--sweep` parameter sweeps over `.txt` scripts; version bumped to 0.2.2.
 
 ---
 

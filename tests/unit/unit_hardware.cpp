@@ -126,9 +126,15 @@ static void TestExperimentSpec() {
   spec.routes.push_back(RouteSpec{"R1", "10.1.0.0/24", "10.0.0.2"});
   spec.routes6.push_back(RouteSpec{"R1", "2001:db8:1::/64", "2001:db8::2"});
   spec.queues.push_back(QueueSpec{"SW1:0", 0, 5, 1000, 200});
+  TrafficMatrixSpec tm;
+  tm.mode = "ring";
+  tm.count = 2;
+  tm.size = 64;
+  tm.interval = 1;
+  spec.trafficMatrices.push_back(tm);
   std::vector<std::string> cmds;
   AppendTopologyCommands(spec, cmds);
-  CHECK(cmds.size() == 13);
+  CHECK(cmds.size() == 14);
   CHECK(cmds[0] == "add-device PC1 end");
   CHECK(cmds[1] == "add-device SW1 switch");
   CHECK(cmds[2] == "add-port PC1 aa:aa:aa:aa:aa:01 10.0.0.1/24");
@@ -142,6 +148,7 @@ static void TestExperimentSpec() {
   CHECK(cmds[10] == "add-route R1 10.1.0.0/24 10.0.0.2");
   CHECK(cmds[11] == "add-route6 R1 2001:db8:1::/64 2001:db8::2");
   CHECK(cmds[12] == "port-queue SW1:0 on 1000 5 ecn 200");
+  CHECK(cmds[13] == "traffic-matrix ring 2 64 1 5000");
 }
 
 static void TestLinkImpair() {
