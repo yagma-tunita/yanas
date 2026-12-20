@@ -35,6 +35,7 @@
 #include <memory>
 #include <cstdint>
 #include <cstddef>
+#include <type_traits>
 
 void PrintCheatSheet();
 void PrintTopologyTree(Topology &topo, const std::string &root);
@@ -64,6 +65,50 @@ namespace
         return o;
     }
 
+    // JSON text sink for the `state` dump. It appends into a single pre-reserved
+    // string, so the dump no longer re-grows (and re-copies) its buffer once per
+    // port. Formatting matches what std::ostringstream produced for the same
+    // operands.
+    class JsonText
+    {
+    public:
+        void Reserve(std::size_t n) { text.reserve(n); }
+
+        JsonText &operator<<(const char *s) { text += s; return *this; }
+        JsonText &operator<<(const std::string &s) { text += s; return *this; }
+        JsonText &operator<<(char c) { text += c; return *this; }
+        JsonText &operator<<(signed char c) { text += static_cast<char>(c); return *this; }
+        JsonText &operator<<(unsigned char c) { text += static_cast<char>(c); return *this; }
+
+        template<typename T,
+                 typename std::enable_if<std::is_integral<T>::value
+                                         && !std::is_same<T, char>::value
+                                         && !std::is_same<T, signed char>::value
+                                         && !std::is_same<T, unsigned char>::value, int>::type = 0>
+        JsonText &operator<<(T v) { text += std::to_string(v); return *this; }
+
+        JsonText &operator<<(float v)
+        {
+            std::ostringstream s;
+            s << v;
+            text += s.str();
+            return *this;
+        }
+
+        JsonText &operator<<(double v)
+        {
+            std::ostringstream s;
+            s << v;
+            text += s.str();
+            return *this;
+        }
+
+        const std::string &Text() const { return text; }
+
+    private:
+        std::string text;
+    };
+
     const char *KindOf(const Device *d)
     {
         if(dynamic_cast<const Router *>(d)) return "router";
@@ -89,14 +134,18 @@ namespace
     std::string StateJson(Topology &topo, Engine &engine)
     {
         std::map<const Port *, std::pair<std::string, std::size_t>> pmap;
+        std::size_t portCount = 0;
         for(const auto &kv : topo.devices)
         {
             const Device *d = kv.second.get();
+            portCount += d->portList.size();
             for(std::size_t i = 0; i < d->portList.size(); ++i)
                 pmap[d->portList[i]] = { kv.first, i };
         }
 
-        std::ostringstream o;
+        JsonText o;
+        o.Reserve(64 + topo.devices.size() * 256 + portCount * 512
+                     + topo.links.size() * 128);
         o << "{\"time\":" << engine.Now() << ",\"devices\":[";
         bool first = true;
         for(const auto &kv : topo.devices)
@@ -298,7 +347,7 @@ namespace
               << ",\"rate\":" << l->rateBps << "}";
         }
         o << "],\"faults\":" << topo.faults.size() << "}";
-        return o.str();
+        return o.Text();
     }
 
     struct NopEvent : Event
