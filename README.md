@@ -11,7 +11,7 @@ and bundled Lua, all on a deterministic engine. (Former GUI/web front ends and t
 are archived under `legacy/`.)
 It is free software under the GNU GPL v3.0 or later.
 
-> **0.2.0 development branch.** This branch is the working tree for the next
+> **0.2.1 development branch.** This branch is the working tree for the next
 > simulator-foundation release. The 0.1.0 beta release remains available at
 > `release/0.1.0` and tag `v0.1.0-beta`.
 
@@ -22,9 +22,9 @@ and checksums](https://github.com/yagma-tunita/yanas-net-dcn/releases/latest)
 
 | Branch | Purpose | Status |
 | --- | --- | --- |
-| `main` | 0.1.0 beta stable line | frozen until the 0.2.0 release |
+| `main` | 0.1.0 beta stable line | frozen until the 0.2.x release |
 | `release/0.1.0` | 0.1.0 beta maintenance branch | matches `v0.1.0-beta` |
-| `0.2.0` | next-release simulator foundation work | active development |
+| `0.2.0` | 0.2.x simulator foundation and hardware work | active development (VERSION 0.2.1) |
 
 `yanas net` is an **offline local tool**: it requires no internet access and
 contacts no external services. Install it, run it, and keep all scenes, captures,
@@ -32,7 +32,7 @@ and outputs on the local machine.
 
 The engine runs on a logical clock, wire formats are byte-accurate, and the
 sources are dependency-free and comment-free (all documentation is here and in
-`DEVELOPMENT_LOG.md`). Version: `VERSION` (currently 0.2.0 development).
+`DEVELOPMENT_LOG.md`). Version: `VERSION` (currently 0.2.1 development).
 
 ---
 
