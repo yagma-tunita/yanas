@@ -228,7 +228,7 @@ namespace
         { "bgp-path", "bgp-path <router> <peer> <prefix> <next-hop> <asn...>" },
         { "bgp-status", "bgp-status <router>" },
         { "map", "map" },
-        { "generate", "generate tree <depth> <fanout>" },
+        { "generate", "generate tree <depth> <fanout> | leaf-spine|clos <leaves> <spines> [hosts] | fat-tree <k> | hypercube <dim>" },
         { "remove-device", "remove-device <name>" },
         { "remove-port", "remove-port <dev:idx>" },
         { "disconnect", "disconnect <dev:idx>" },

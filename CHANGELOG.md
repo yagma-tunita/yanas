@@ -14,6 +14,9 @@ All notable changes to yanas net are recorded here.
 - CLI `--param name=value` substitutes `{{name}}` in `.txt` scripts and
   `--sweep name=v1,v2,...` runs one scenario per value, emitting CSV metrics
   with an `ok` column (`examples/templates/experiment_sweep.txt`).
+- Data-center topology generators: `generate leaf-spine|clos <leaves> <spines>
+  [hosts]`, `generate fat-tree <k>` (k-ary fat-tree, even k 2..20), and
+  `generate hypercube <dim>` (dim 1..6), with deterministic MAC/IP assignment.
 - `v0.2.1` is frozen as the hardware/performance baseline; main exposes the
   0.2.1 version folder.
 

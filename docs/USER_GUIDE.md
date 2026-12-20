@@ -288,7 +288,7 @@ tcp-lite-echo   <device> on|off [port]
 tcp-lite-echo-client <device> <ip> <port> <text...>
 acl        <router> in|out allow|deny <src/p> <dst/p> <proto|any>
 acl6       <router> in|out allow|deny <src6/p> <dst6/p> <proto|any>
-map | generate tree <depth> <fanout>
+map | generate tree <depth> <fanout> | generate leaf-spine|clos <leaves> <spines> [hosts] | generate fat-tree <k> | generate hypercube <dim>
 state
 pcap       <file> | pcap off
 save       <file.yn> | load <file.yn>

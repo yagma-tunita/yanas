@@ -442,11 +442,31 @@ namespace
 
     void CmdGenerate([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
     {
-    if (t.size() != 4 || t[1] != "tree")
-        throw std::invalid_argument("generate tree <depth> <fanout>");
-    unsigned depth = std::stoul(t[2]);
-    unsigned fanout = std::stoul(t[3]);
-    GenerateTree(topo, depth, fanout);
+    if (t.size() == 4 && t[1] == "tree")
+    {
+        GenerateTree(topo, unsigned(std::stoul(t[2])), unsigned(std::stoul(t[3])));
+        return;
+    }
+    if ((t.size() == 4 || t.size() == 5) &&
+        (t[1] == "leaf-spine" || t[1] == "clos"))
+    {
+        unsigned hosts = t.size() == 5 ? unsigned(std::stoul(t[4])) : 1;
+        GenerateLeafSpine(topo, unsigned(std::stoul(t[2])),
+                          unsigned(std::stoul(t[3])), hosts);
+        return;
+    }
+    if (t.size() == 3 && t[1] == "fat-tree")
+    {
+        GenerateFatTree(topo, unsigned(std::stoul(t[2])));
+        return;
+    }
+    if (t.size() == 3 && t[1] == "hypercube")
+    {
+        GenerateHypercube(topo, unsigned(std::stoul(t[2])));
+        return;
+    }
+    throw std::invalid_argument(
+        "generate tree <depth> <fanout> | leaf-spine|clos <leaves> <spines> [hosts] | fat-tree <k> | hypercube <dim>");
     }
 
 }

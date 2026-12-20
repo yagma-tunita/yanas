@@ -269,7 +269,7 @@ comment-free; all documentation lives in this README and `DEVELOPMENT_LOG.md`.
 - Link impairment (`set-link ... loss/dup/jitter/mtu/clear`) for reliability
   testing and MTU-driven fragmentation.
 - Per-router ACLs (in/out, allow/deny by source/destination prefix and protocol).
-- Terminal topology `map` and a tree generator (`generate tree`) for scale tests.
+- Terminal topology `map` and topology generators (`generate tree`, `leaf-spine`/`clos`, `fat-tree`, `hypercube`) for scale and data-center experiments.
 
 ## Architecture
 
@@ -1139,6 +1139,9 @@ acl        <router> in|out allow|deny <src/p> <dst/p> <proto|any>
 acl6       <router> in|out allow|deny <src6/p> <dst6/p> <proto|any>
 map                                            # ASCII topology map
 generate   tree <depth> <fanout>               # build a large tree topology
+generate   leaf-spine|clos <leaves> <spines> [hosts]  # Clos leaf-spine fabric
+generate   fat-tree <k>                        # k-ary fat-tree (even k)
+generate   hypercube <dim>                     # 2^dim hypercube
 remove-device <name>                           # delete a device (and its links)
 remove-port   <dev:idx>                        # delete a port (and its link)
 disconnect    <dev:idx>                        # remove the link on a port
