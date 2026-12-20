@@ -4067,6 +4067,48 @@ Conventions:
 
 ---
 
+## Phase 248 — Principle-level performance: P4.2 and P2 (2026-12-20)
+
+- `state` JSON (`topo/CommandRunner.cpp`) is now built into one pre-reserved
+  string instead of a `std::ostringstream`: a small `JsonText` sink appends into
+  a `std::string` reserved at `64 + devices*256 + ports*512 + links*128`, and
+  the extra copy from `ostringstream::str()` is gone. Floats still go through a
+  local `ostringstream` so the text stays byte-identical to what the stream
+  produced (`b3240fa`).
+- Frames are pooled. `FramePtr` is no longer
+  `std::shared_ptr<const EthernetFrame>` but a non-atomic intrusive pointer
+  with the same surface the call sites used, and `EthernetFrame` carries a
+  `mutable int refCount` plus class-level `operator new/delete` backed by a
+  64-byte-slot frame slab (16-byte header with a pooled magic, oversized
+  requests fall back) — the same scheme `Event` already used. All 81
+  `std::make_shared<const EthernetFrame>(...)` sites became `MakeFrame(...)`;
+  no other call site changed. This removes one heap block and the atomic
+  refcount traffic per frame per hop (`fa6c849`).
+- The generic slab allocator moved from `engine/EventPool.hpp` to
+  `core/SlabPool.hpp` (class `SlabPool`): core must not include engine, and
+  both events and frames now use it.
+- `TestFramePooling` asserts 100 frame allocate/copy/release cycles leave no
+  live slot and allocate no heap block (400 checks in the loop, plus two
+  counters at the end).
+- Rejected P4.4 (`Mac`/`Ipv4` `ToString` caching): a `mutable std::string`
+  member turns these 6/4-byte value types into ~40-byte non-trivially-copyable
+  ones, and `Mac` is inside every `EthernetFrame`, so the cost would land on
+  the packet path while every `ToString()` call site is a diagnostic `cout`
+  line. Recorded with the reasoning in `docs/0.2.1-PERF.md`.
+- P3 (hierarchical timing wheel) is the only item left open. Notes recorded in
+  the plan: `seq` is monotone at push time (so a per-slot FIFO is enough for
+  the tie-break), times are clamped to `now` (never in the past relative to the
+  cursor), cancellation is a flag (no removal path), and the two real hazards
+  are distance-based vs absolute placement and answering `Top()` without
+  consuming.
+- Verified: 2581 unit checks, all Windows scenarios, golden state 4/4, golden
+  trace 4/4, `-Wall -Wextra` clean. No timing claim for either step: the same
+  binary measured three times in a row gave `bench` 3.06M / 4.39M / 6.06M
+  events/s and `load_noq` 71.4 / 58.8 / 42.7 ms, and `bench` does not create
+  frames at all.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.
