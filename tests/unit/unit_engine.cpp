@@ -777,11 +777,26 @@ static void TestEventPool() {
   CHECK(pool.Live() == 0 && pool.SlabCount() == 0 && pool.FreeCount() == 0);
 }
 
+static void TestEventPooling() {
+  struct TinyEvent : Event
+  {
+    void Execute(Engine &) override {}
+  };
+  const std::size_t beforeHeap = EventStats::HeapAllocations();
+  for (int i = 0; i < 100; ++i) {
+    auto ev = std::make_unique<TinyEvent>();
+    ev.reset();
+  }
+  CHECK(EventStats::PooledLive() == 0);
+  CHECK(EventStats::HeapAllocations() == beforeHeap);
+}
+
 void RunEngineTests()
 {
   TestTopologyCaps();
   TestEngineEventCap();
   TestEventPool();
+  TestEventPooling();
   TestEngineBasics();
   TestTopologyBuilder();
   TestPcapCaps();
