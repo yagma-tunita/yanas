@@ -303,7 +303,7 @@ void EndDevice::SendIpv6(Port *egress, const Ipv6 &dstIp, const Mac &dstMac,
        msg.type == Icmpv6Message::kRouterAdvert)
         pkt.hopLimit = 255;
 
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         dstMac, egress->mac, EthernetFrame::kIPv6, pkt.ToBytes()));
 }
 
@@ -492,7 +492,7 @@ void EndDevice::SendRs(Port *port)
     Ipv6Packet pkt(src, dst, Icmpv6Message::kNextHeader,
                    rs.ToBytes(src, dst));
     pkt.hopLimit = 255;
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         Mac(0x33, 0x33, 0x00, 0x00, 0x00, 0x02), port->mac,
         EthernetFrame::kIPv6, pkt.ToBytes()));
 }
@@ -742,7 +742,7 @@ void EndDevice::HandleIp(Port *port, const FramePtr &frame)
             rep.dstPort = d.srcPort;
             rep.payload = d.payload;
             IpPacket out(port->ip, pkt.srcIp, IpPacket::kUdp, rep.ToBytes());
-            port->Send(std::make_shared<const EthernetFrame>(
+            port->Send(MakeFrame(
                 frame->src, port->mac, EthernetFrame::kIPv4, out.ToBytes()));
             return;
         }
@@ -809,7 +809,7 @@ void EndDevice::HandleIp(Port *port, const FramePtr &frame)
         IcmpMessage reply = icmp;
         reply.type = IcmpMessage::kEchoReply;
         IpPacket out(port->ip, pkt.srcIp, IpPacket::kIcmp, reply.ToBytes());
-        port->Send(std::make_shared<const EthernetFrame>(
+        port->Send(MakeFrame(
             frame->src, port->mac, EthernetFrame::kIPv4, out.ToBytes()));
         return;
     }
@@ -1002,7 +1002,7 @@ void EndDevice::SendEcho(Ipv4 targetIp, uint16_t seq, uint8_t ttl)
         uint64_t now = clock ? clock->Now() : 0;
         outstanding[seq].sentAt = now;
         outstanding[seq].sent = true;
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             dstMac, egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
     }
     else
@@ -1258,7 +1258,7 @@ void EndDevice::SendTcpReset(Port *ingress, const IpPacket &pkt,
                  rst.ToBytes(ingress->ip, pkt.srcIp));
 
     ++tcpResetsSent;
-    ingress->Send(std::make_shared<const EthernetFrame>(
+    ingress->Send(MakeFrame(
         srcMac, ingress->mac, EthernetFrame::kIPv4, out.ToBytes()));
 }
 
@@ -1310,7 +1310,7 @@ void EndDevice::SendTcpCookieSynAck(Port *ingress, const IpPacket &pkt,
                  syn.ToBytes(ingress->ip, pkt.srcIp));
 
     ++tcpCookiesSent;
-    ingress->Send(std::make_shared<const EthernetFrame>(
+    ingress->Send(MakeFrame(
         srcMac, ingress->mac, EthernetFrame::kIPv4, out.ToBytes()));
 }
 
@@ -1369,7 +1369,7 @@ void EndDevice::SendTcpSegment(TcpConnection &conn, const TcpSegment &seg)
     Mac dstMac;
     if(arp.Lookup(nextHop, dstMac))
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             dstMac, egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
         return;
     }
@@ -1611,7 +1611,7 @@ void EndDevice::SendDhcpPacket(Port *egress, const DhcpMessage &msg)
         src = msg.ciaddr;
 
     IpPacket pkt(src, Ipv4::Broadcast(), IpPacket::kUdp, d.ToBytes());
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         Mac::Broadcast(), egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
 }
 
@@ -2009,7 +2009,7 @@ void EndDevice::SendTcpTo(Ipv4 peer, uint16_t sport, uint16_t dport,
     Mac dstMac;
     if (arp.Lookup(nextHop, dstMac))
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             dstMac, egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
         return;
     }
@@ -2211,7 +2211,7 @@ void EndDevice::SendUdp(Ipv4 targetIp, uint16_t dstPort, const std::string &payl
     Mac dstMac;
     if (arp.Lookup(nextHop, dstMac))
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             dstMac, egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
     }
     else
@@ -2261,7 +2261,7 @@ void EndDevice::SendIgmp(uint8_t type, Ipv4 group)
     msg.group = group;
     IpPacket pkt(egress->ip, group, IpPacket::kIgmp, msg.ToBytes());
     pkt.ttl = 1;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         MulticastMac(group), egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
 }
 
@@ -2310,7 +2310,7 @@ void EndDevice::SendMld(uint8_t type, const Ipv6 &group, Port *egress)
     Ipv6Packet pkt(egress->ip6, group, Icmpv6Message::kNextHeader,
                    msg.ToBytes(egress->ip6, group));
     pkt.hopLimit = 1;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         Ipv6MulticastMac(group), egress->mac, EthernetFrame::kIPv6,
         pkt.ToBytes()));
 }
@@ -2337,7 +2337,7 @@ void EndDevice::SendMulticast6(const Ipv6 &group, uint16_t dstPort,
     d.payload.assign(payload.begin(), payload.end());
     Ipv6Packet pkt(egress->ip6, group, IpPacket::kUdp, d.ToBytes());
     pkt.hopLimit = 64;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         Ipv6MulticastMac(group), egress->mac, EthernetFrame::kIPv6,
         pkt.ToBytes()));
 }
@@ -2361,7 +2361,7 @@ void EndDevice::SendMulticast(Ipv4 group, uint16_t dstPort,
     d.payload.assign(payload.begin(), payload.end());
     IpPacket pkt(egress->ip, group, IpPacket::kUdp, d.ToBytes());
     pkt.ttl = 64;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         MulticastMac(group), egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
 }
 
@@ -2645,7 +2645,7 @@ void EndDevice::SendDhcp6Raw(Port *port, const Ipv6 &dst, const Mac &dstMac,
     udp.payload = payload;
     Ipv6Packet pkt(port->ip6, dst, IpPacket::kUdp, udp.ToBytes());
     pkt.hopLimit = 64;
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         dstMac, port->mac, EthernetFrame::kIPv6, pkt.ToBytes()));
 }
 
@@ -3044,7 +3044,7 @@ void EndDevice::FlushPending()
                 o->second.sentAt = now;
                 o->second.sent = true;
             }
-            it->egress->Send(std::make_shared<const EthernetFrame>(
+            it->egress->Send(MakeFrame(
                 mac, it->egress->mac, EthernetFrame::kIPv4, it->pkt.ToBytes()));
             DropPendingArp(it->nextHop);
             it = pendingPings.erase(it);

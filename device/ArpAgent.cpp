@@ -63,7 +63,7 @@ void ArpAgent::HandleArp(Port *port, const EthernetFrame &frame)
         {
             ARP reply = ARP::MakeReply(port->ip, port->mac,
                                        msg.senderIp, msg.senderMac);
-            port->Send(std::make_shared<const EthernetFrame>(
+            port->Send(MakeFrame(
                 msg.senderMac, port->mac, EthernetFrame::kARP, reply.ToBytes()));
         }
     }
@@ -79,6 +79,6 @@ void ArpAgent::SendArpRequest(Ipv4 targetIp, Port *outPort)
         return;
 
     ARP req = ARP::MakeRequest(outPort->ip, outPort->mac, targetIp);
-    outPort->Send(std::make_shared<const EthernetFrame>(
+    outPort->Send(MakeFrame(
         Mac::Broadcast(), outPort->mac, EthernetFrame::kARP, req.ToBytes()));
 }

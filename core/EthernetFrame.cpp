@@ -1,6 +1,84 @@
 #include "EthernetFrame.hpp"
 #include <utility>
 
+#include "SlabPool.hpp"
+
+namespace
+{
+    // 16-byte header in front of every frame object: magic for pooled slots,
+    // zero for the fallback path, so operator delete never has to guess.
+    constexpr std::size_t kHeader = 16;
+    constexpr std::uint64_t kPooledMagic = 0x46524D53504F4F4Cull;
+    constexpr std::size_t kSlotBytes = 64;
+
+    struct FrameMemory
+    {
+        SlabPool pool{ kSlotBytes + kHeader, 256 };
+        std::size_t heapAllocs = 0;
+
+        static FrameMemory &Get()
+        {
+            static FrameMemory instance;
+            return instance;
+        }
+    };
+}
+
+static_assert(sizeof(EthernetFrame) <= kSlotBytes, "frame slot too small");
+
+void *EthernetFrame::operator new(std::size_t bytes)
+{
+    FrameMemory &mem = FrameMemory::Get();
+    if(bytes <= kSlotBytes)
+    {
+        void *slot = mem.pool.Allocate(kSlotBytes);
+        if(slot)
+        {
+            *reinterpret_cast<std::uint64_t *>(slot) = kPooledMagic;
+            return static_cast<std::byte *>(slot) + kHeader;
+        }
+    }
+    ++mem.heapAllocs;
+    void *raw = ::operator new(bytes + kHeader);
+    *reinterpret_cast<std::uint64_t *>(raw) = 0;
+    return static_cast<std::byte *>(raw) + kHeader;
+}
+
+void EthernetFrame::operator delete(void *p) noexcept
+{
+    if(!p)
+        return;
+    std::byte *raw = static_cast<std::byte *>(p) - kHeader;
+    if(*reinterpret_cast<std::uint64_t *>(raw) == kPooledMagic)
+        FrameMemory::Get().pool.Release(raw);
+    else
+        ::operator delete(raw);
+}
+
+void EthernetFrame::operator delete(void *p, std::size_t) noexcept
+{
+    EthernetFrame::operator delete(p);
+}
+
+FramePtr AdoptFrame(EthernetFrame *frame)
+{
+    frame->refCount = 1;
+    return FramePtr(frame);
+}
+
+namespace FrameStats
+{
+    std::size_t PooledLive()
+    {
+        return FrameMemory::Get().pool.Live();
+    }
+
+    std::size_t HeapAllocations()
+    {
+        return FrameMemory::Get().heapAllocs;
+    }
+}
+
 static std::string toHex4(uint16_t v)
 {
     static const char *digits = "0123456789abcdef";

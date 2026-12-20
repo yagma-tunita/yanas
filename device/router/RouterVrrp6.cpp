@@ -127,7 +127,7 @@ void Router::SendVrrp6Advert(Vrrp6Group &g)
 
     Ipv6Packet ip(g.port->ip6, AllVrrp6(), 112, payload);
     ip.hopLimit = 255;
-    g.port->Send(std::make_shared<const EthernetFrame>(
+    g.port->Send(MakeFrame(
         AdvertMac6(), g.port->mac, EthernetFrame::kIPv6, ip.ToBytes()));
 }
 

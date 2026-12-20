@@ -341,7 +341,7 @@ static void TestDhcpSnooping() {
     u.dstPort = dp;
     u.payload = m.ToBytes();
     IpPacket ip(sip, dip, IpPacket::kUdp, u.ToBytes());
-    return std::make_shared<const EthernetFrame>(
+    return MakeFrame(
         Mac::Broadcast(), src, EthernetFrame::kIPv4, ip.ToBytes());
   };
   DhcpMessage req;

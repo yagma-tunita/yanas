@@ -124,7 +124,7 @@ void Router::SetPim(bool on, const Ipv4 &rp)
         IpPacket ip(p->ip, Ipv4(0xE000000Du), IpPacket::kPim,
                     hello.ToBytes());
         ip.ttl = 1;
-        p->Send(std::make_shared<const EthernetFrame>(
+        p->Send(MakeFrame(
             PimMulticastMac(Ipv4(0xE000000Du)), p->mac,
             EthernetFrame::kIPv4, ip.ToBytes()));
     }
@@ -197,7 +197,7 @@ void Router::SendPimAssert(Port *port, const Ipv4 &group,
     Ipv4 allPim(0xE000000Du);
     IpPacket ip(port->ip, allPim, IpPacket::kPim, msg.ToBytes());
     ip.ttl = 1;
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         PimMulticastMac(allPim), port->mac, EthernetFrame::kIPv4,
         ip.ToBytes()));
 }
@@ -217,7 +217,7 @@ void Router::SendPim(const Ipv4 &dst, const PimMessage &msg, uint8_t ttl)
     Mac mac;
     if(arp.Lookup(next, mac))
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             mac, egress->mac, EthernetFrame::kIPv4, ip.ToBytes()));
         return;
     }
@@ -377,7 +377,7 @@ void Router::SendPimBootstrap()
             continue;
         IpPacket out(p->ip, allPim, IpPacket::kPim, msg.ToBytes());
         out.ttl = 1;
-        p->Send(std::make_shared<const EthernetFrame>(
+        p->Send(MakeFrame(
             PimMulticastMac(allPim), p->mac, EthernetFrame::kIPv4,
             out.ToBytes()));
     }
@@ -482,7 +482,7 @@ void Router::HandlePim(Port *ingress, const IpPacket &pkt, const Mac &)
                 continue;
             IpPacket out(p->ip, allPim, IpPacket::kPim, msg.ToBytes());
             out.ttl = 1;
-            p->Send(std::make_shared<const EthernetFrame>(
+            p->Send(MakeFrame(
                 PimMulticastMac(allPim), p->mac, EthernetFrame::kIPv4,
                 out.ToBytes()));
         }
@@ -542,7 +542,7 @@ void Router::HandlePim(Port *ingress, const IpPacket &pkt, const Mac &)
         Mac mac = PimMulticastMac(group);
         for(Port *out : it->second)
             if(out && out != ingress)
-                out->Send(std::make_shared<const EthernetFrame>(
+                out->Send(MakeFrame(
                     mac, out->mac, EthernetFrame::kIPv4, inner.ToBytes()));
         return;
     }

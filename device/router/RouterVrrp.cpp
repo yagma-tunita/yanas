@@ -116,7 +116,7 @@ void Router::SendVrrpAdvert(VrrpGroup &g)
 
     IpPacket ip(g.port->ip, AllVrrp(), IpPacket::kVrrp, p.ToBytes());
     ip.ttl = 255;
-    g.port->Send(std::make_shared<const EthernetFrame>(
+    g.port->Send(MakeFrame(
         AdvertMac(), g.port->mac, EthernetFrame::kIPv4, ip.ToBytes()));
 }
 
@@ -125,7 +125,7 @@ void Router::SendVrrpGratuitous(VrrpGroup &g)
     if(!g.port)
         return;
     ARP req = ARP::MakeRequest(g.vip, VrrpVirtualMac(g.vrid), g.vip);
-    g.port->Send(std::make_shared<const EthernetFrame>(
+    g.port->Send(MakeFrame(
         Mac::Broadcast(), VrrpVirtualMac(g.vrid), EthernetFrame::kARP,
         req.ToBytes()));
 }

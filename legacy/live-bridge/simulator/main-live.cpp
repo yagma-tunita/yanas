@@ -235,7 +235,7 @@ static int RunLive(Engine &engine, CommandContext &ctx, const std::string &ref,
         {
             EthernetFrame frame;
             if(EthernetFrame::TryFromBytes(bytes, frame))
-                port->Receive(std::make_shared<const EthernetFrame>(std::move(frame)));
+                port->Receive(MakeFrame(std::move(frame)));
         }
 
         if(eof && batch.empty())

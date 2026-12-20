@@ -60,7 +60,7 @@ namespace
                 return frame;
             pkt.ecn = 3;
             out.payload = pkt.ToBytes();
-            return std::make_shared<const EthernetFrame>(out);
+            return MakeFrame(out);
         }
         if(frame->type == EthernetFrame::kIPv6)
         {
@@ -71,7 +71,7 @@ namespace
                 return frame;
             pkt.trafficClass = uint8_t((pkt.trafficClass & ~3u) | 3u);
             out.payload = pkt.ToBytes();
-            return std::make_shared<const EthernetFrame>(out);
+            return MakeFrame(out);
         }
         return frame;
     }
@@ -281,7 +281,7 @@ void Port::Send(const FramePtr &frame)
                     EthernetFrame out = *frame;
                     out.payload = frag.ToBytes();
                     link->Transmit(this,
-                        std::make_shared<const EthernetFrame>(out));
+                        MakeFrame(out));
                 }
                 return;
             }
@@ -415,7 +415,7 @@ bool Port::HandleIpFragment(FramePtr &frame, const IpPacket &pkt)
     full.ecn = pkt.ecn;
     EthernetFrame out = *frame;
     out.payload = full.ToBytes();
-    frame = std::make_shared<const EthernetFrame>(out);
+    frame = MakeFrame(out);
     ipFragments.erase(key);
     return true;
 }
@@ -507,7 +507,7 @@ bool Port::HandleIpv6Fragment(FramePtr &frame, const Ipv6Packet &pkt)
     full.hopLimit = buf.hopLimit;
     EthernetFrame out = *frame;
     out.payload = full.ToBytes();
-    frame = std::make_shared<const EthernetFrame>(out);
+    frame = MakeFrame(out);
     ip6Fragments.erase(key);
     return true;
 }
@@ -588,7 +588,7 @@ void Port::SendPfcPause(std::size_t prio, bool xoff)
     f.payload = pf.ToBytes();
     pfc.xoffActive[prio] = xoff;
     ++pfc.sent;
-    link->Transmit(this, std::make_shared<const EthernetFrame>(f));
+    link->Transmit(this, MakeFrame(f));
 }
 
 int Port::PickQueue()

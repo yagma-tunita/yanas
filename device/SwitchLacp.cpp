@@ -118,7 +118,7 @@ void Switch::SendLacp(Port *port)
     pkt.partner.port = port->lacp.partnerPort;
     pkt.partner.state = port->lacp.partnerState;
 
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         LacpMac(), port->mac, EthernetFrame::kSlow, pkt.ToBytes()));
 }
 

@@ -316,7 +316,7 @@ void Router::SendOspfPacket(Port *egress, const OspfPacket &pkt,
     if(ip.payload.empty())
         return;
 
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         dstMac, egress->mac, EthernetFrame::kIPv4, ip.ToBytes()));
 }
 
@@ -362,7 +362,7 @@ void Router::SendOspfVirtual(OspfInterface &ifc, const OspfPacket &pkt)
     ifc.vlinkEgress = egress;
     IpPacket ip(egress->ip, dst, IpPacket::kOspf, pkt.ToBytes());
     ip.ttl = 64;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         dstMac, egress->mac, EthernetFrame::kIPv4, ip.ToBytes()));
 }
 

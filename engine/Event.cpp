@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <new>
 
-#include "EventPool.hpp"
+#include "../core/SlabPool.hpp"
 
 namespace
 {
@@ -15,7 +15,7 @@ namespace
 
     struct EventMemory
     {
-        EventPool pool{ kSlotBytes + kHeader, 256 };
+        SlabPool pool{ kSlotBytes + kHeader, 256 };
         std::size_t heapAllocs = 0;
 
         static EventMemory &Get()

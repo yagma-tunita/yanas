@@ -6,23 +6,23 @@
 #include <new>
 #include <vector>
 
-// Slab allocator for fixed-size simulation objects (event objects today).
-// Allocations bump through 256-slot slabs; released slots go on an intrusive
-// free list and are handed out again, so a steady-state simulation performs no
-// heap allocation per object. Requests larger than the slot size are refused
-// (Allocate returns nullptr) so the caller can keep using a dedicated
-// unique_ptr for the rare big objects.
-class EventPool
+// Slab allocator for fixed-size simulation objects (event objects and Ethernet
+// frames). Allocations bump through 256-slot slabs; released slots go on an
+// intrusive free list and are handed out again, so a steady-state simulation
+// performs no heap allocation per object. Requests larger than the slot size
+// are refused (Allocate returns nullptr) so the caller can keep using a
+// dedicated unique_ptr for the rare big objects.
+class SlabPool
 {
 public:
-    explicit EventPool(std::size_t slotBytes = 128, std::size_t slabSlots = 256)
+    explicit SlabPool(std::size_t slotBytes = 128, std::size_t slabSlots = 256)
         : slotBytes(slotBytes < sizeof(void *) ? sizeof(void *) : slotBytes),
           slabSlots(slabSlots < 1 ? 1 : slabSlots)
     {
     }
 
-    EventPool(const EventPool &) = delete;
-    EventPool &operator=(const EventPool &) = delete;
+    SlabPool(const SlabPool &) = delete;
+    SlabPool &operator=(const SlabPool &) = delete;
 
     void *Allocate(std::size_t bytes)
     {

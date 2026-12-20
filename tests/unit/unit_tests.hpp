@@ -53,7 +53,7 @@
 #include "device/router/PimRpUtil.hpp"
 #include "engine/Engine.hpp"
 #include "engine/Event.hpp"
-#include "engine/EventPool.hpp"
+#include "core/SlabPool.hpp"
 #include "engine/Pcap.hpp"
 #include "link/Link.hpp"
 #include "netstack/TcpConnection.hpp"
@@ -180,7 +180,7 @@ inline AqmResult RunAqmBurst(int sends, uint8_t dscp, uint8_t ecn, double avg,
                 std::vector<uint8_t>(20, 0));
     ip.dscp = dscp;
     ip.ecn = ecn;
-    pa->Send(std::make_shared<const EthernetFrame>(
+    pa->Send(MakeFrame(
         Mac("02:00:00:00:41:02"), Mac("02:00:00:00:41:01"),
         EthernetFrame::kIPv4, ip.ToBytes()));
   }

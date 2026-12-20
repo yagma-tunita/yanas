@@ -747,7 +747,7 @@ static void TestLint() {
 }
 
 static void TestEventPool() {
-  EventPool pool(128, 4);
+  SlabPool pool(128, 4);
   CHECK(pool.SlotBytes() == 128);
   std::vector<void *> got;
   for (int i = 0; i < 10; ++i) {

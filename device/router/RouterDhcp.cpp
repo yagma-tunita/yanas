@@ -53,7 +53,7 @@ void Router::HandleDhcpRelay(Port *ingress, const IpPacket &pkt,
         Mac mac;
         if(arp.Lookup(next, mac))
         {
-            egress->Send(std::make_shared<const EthernetFrame>(
+            egress->Send(MakeFrame(
                 mac, egress->mac, EthernetFrame::kIPv4,
                 relayPacket.ToBytes()));
         }
@@ -85,7 +85,7 @@ void Router::HandleDhcpRelay(Port *ingress, const IpPacket &pkt,
 
         IpPacket reply(pkt.dstIp, Ipv4::Broadcast(), IpPacket::kUdp,
                        out.ToBytes());
-        clientPort->Send(std::make_shared<const EthernetFrame>(
+        clientPort->Send(MakeFrame(
             Mac::Broadcast(), clientPort->mac, EthernetFrame::kIPv4,
             reply.ToBytes()));
     }
@@ -122,7 +122,7 @@ void Router::SendDhcp6RelayPacket(const Ipv6 &dst,
     auto cit = nd6Cache.find(nextHop);
     if(cit != nd6Cache.end())
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             cit->second, egress->mac, EthernetFrame::kIPv6, pkt.ToBytes()));
         return;
     }
@@ -167,7 +167,7 @@ void Router::HandleDhcp6Relay(Port *ingress, const Ipv6Packet &pkt,
                                               : relay.linkAddress;
         Ipv6Packet out(src, it->second.client, IpPacket::kUdp, udp.ToBytes());
         out.hopLimit = 64;
-        it->second.ingress->Send(std::make_shared<const EthernetFrame>(
+        it->second.ingress->Send(MakeFrame(
             it->second.clientMac, it->second.ingress->mac,
             EthernetFrame::kIPv6, out.ToBytes()));
         dhcp6RelayPending.erase(it);

@@ -87,7 +87,7 @@ void Device::SendLldp(Port *port)
         }
     frame.ttl = 120;
 
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         LldpFrame::Multicast(), port->mac, EthernetFrame::kLLDP,
         frame.ToBytes()));
 }
@@ -263,7 +263,7 @@ bool Device::HandleSnmp(Port *port, const FramePtr &frame)
     out.dstPort = udp.srcPort;
     out.payload = resp.ToBytes();
     IpPacket reply(port->ip, ip.srcIp, IpPacket::kUdp, out.ToBytes());
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         frame->src, port->mac, EthernetFrame::kIPv4, reply.ToBytes()));
     return true;
 }
@@ -399,7 +399,7 @@ bool Device::HandleSnmpV3(Port *port, const FramePtr &frame, const IpPacket &ip,
         out.dstPort = udp.srcPort;
         out.payload = msg.ToBytes();
         IpPacket reply(port->ip, ip.srcIp, IpPacket::kUdp, out.ToBytes());
-        port->Send(std::make_shared<const EthernetFrame>(
+        port->Send(MakeFrame(
             frame->src, port->mac, EthernetFrame::kIPv4, reply.ToBytes()));
     };
 
@@ -486,7 +486,7 @@ bool Device::HandleSnmpV3(Port *port, const FramePtr &frame, const IpPacket &ip,
         auth ? key : std::vector<uint8_t>{}, md5, privKey);
     out.payload = bytes;
     IpPacket replyIp(port->ip, ip.srcIp, IpPacket::kUdp, out.ToBytes());
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         frame->src, port->mac, EthernetFrame::kIPv4, replyIp.ToBytes()));
     return true;
 }

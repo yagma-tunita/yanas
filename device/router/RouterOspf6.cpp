@@ -331,7 +331,7 @@ void Router::Ospf6SendVirtual(Ospf6Interface &ifc, const Ospf6Packet &pkt)
     auto cit = nd6Cache.find(nextHop);
     if(cit != nd6Cache.end())
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             cit->second, egress->mac, EthernetFrame::kIPv6, ip.ToBytes()));
         return;
     }
@@ -358,7 +358,7 @@ void Router::Ospf6SendPacket(Port *egress, const Ospf6Packet &pkt)
         egress, dst, pkt.ToBytes(egress->ip6, dst), nextHeader);
     Ipv6Packet ip(egress->ip6, dst, nextHeader, payload);
     ip.hopLimit = 1;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         Ospf6AllSpfMac(), egress->mac, EthernetFrame::kIPv6, ip.ToBytes()));
 }
 

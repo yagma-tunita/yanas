@@ -124,7 +124,7 @@ void Router::SetPim6(bool on, const Ipv6 &rp)
         Ipv6Packet ip(p->ip6, allPim, IpPacket::kPim,
                         hello.ToBytes(&p->ip6, &allPim));
         ip.hopLimit = 1;
-        p->Send(std::make_shared<const EthernetFrame>(
+        p->Send(MakeFrame(
             Pim6MulticastMac(allPim), p->mac, EthernetFrame::kIPv6,
             ip.ToBytes()));
     }
@@ -198,7 +198,7 @@ void Router::SendPim6Assert(Port *port, const Ipv6 &group,
     Ipv6Packet ip(port->ip6, allPim, IpPacket::kPim,
                   msg.ToBytes(&port->ip6, &allPim));
     ip.hopLimit = 1;
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         Pim6MulticastMac(allPim), port->mac, EthernetFrame::kIPv6,
         ip.ToBytes()));
 }
@@ -242,7 +242,7 @@ void Router::SendPim6Bootstrap()
         Ipv6Packet out(p->ip6, allPim, IpPacket::kPim,
                        msg.ToBytes(&p->ip6, &allPim));
         out.hopLimit = 1;
-        p->Send(std::make_shared<const EthernetFrame>(
+        p->Send(MakeFrame(
             Pim6MulticastMac(allPim), p->mac, EthernetFrame::kIPv6,
             out.ToBytes()));
     }
@@ -265,7 +265,7 @@ void Router::SendPim6(const Ipv6 &dst, const Pim6Message &msg,
     auto cit = nd6Cache.find(next);
     if(cit != nd6Cache.end())
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             cit->second, egress->mac, EthernetFrame::kIPv6, ip.ToBytes()));
         return;
     }
@@ -486,7 +486,7 @@ void Router::HandlePim6(Port *ingress, const Ipv6Packet &pkt, const Mac &)
             Ipv6Packet out(p->ip6, allPim, IpPacket::kPim,
                        msg.ToBytes(&p->ip6, &allPim));
             out.hopLimit = 1;
-            p->Send(std::make_shared<const EthernetFrame>(
+            p->Send(MakeFrame(
                 Pim6MulticastMac(allPim), p->mac, EthernetFrame::kIPv6,
                 out.ToBytes()));
         }
@@ -545,7 +545,7 @@ void Router::HandlePim6(Port *ingress, const Ipv6Packet &pkt, const Mac &)
         Mac mac = Pim6MulticastMac(group);
         for(Port *out : it->second)
             if(out && out != ingress)
-                out->Send(std::make_shared<const EthernetFrame>(
+                out->Send(MakeFrame(
                     mac, out->mac, EthernetFrame::kIPv6, inner.ToBytes()));
         return;
     }

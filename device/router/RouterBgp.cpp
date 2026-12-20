@@ -723,7 +723,7 @@ void Router::SendBgpTcpSegment(TcpConnection &conn, const TcpSegment &seg)
     std::vector<uint8_t> bytes = seg.ToBytes(conn.localIp, conn.remoteIp);
     IpPacket pkt(conn.localIp, conn.remoteIp, IpPacket::kTcp, bytes);
     pkt.ttl = 64;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         dstMac, egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
 }
 

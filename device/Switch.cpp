@@ -374,7 +374,7 @@ void Switch::EmitNow(Port *out, uint16_t vid, const FramePtr &frame)
         if(frame->HasVlan() && frame->VlanId() == vid)
             out->Send(frame);
         else
-            out->Send(std::make_shared<const EthernetFrame>(
+            out->Send(MakeFrame(
                 frame->WithVlan(vid, frame->vlanPcp, frame->vlanDei)));
         return;
     }
@@ -386,7 +386,7 @@ void Switch::EmitNow(Port *out, uint16_t vid, const FramePtr &frame)
     }
 
     if(frame->HasVlan())
-        out->Send(std::make_shared<const EthernetFrame>(frame->WithoutVlan()));
+        out->Send(MakeFrame(frame->WithoutVlan()));
     else
         out->Send(frame);
 }
@@ -899,7 +899,7 @@ void Switch::SendBpdu(Port *port)
         port->stp.agreement = false;
     }
 
-    port->Send(std::make_shared<const EthernetFrame>(
+    port->Send(MakeFrame(
         StpBpdu::Multicast(), port->mac, EthernetFrame::kSTP, b.ToBytes()));
 }
 

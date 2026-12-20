@@ -930,7 +930,7 @@ static void TestIpv6Fragments() {
   for (const Ipv6Packet &f : fragments) {
     EthernetFrame frame(Mac("02:00:00:00:01:02"), Mac("02:00:00:00:01:01"),
                         EthernetFrame::kIPv6, f.ToBytes());
-    port.Receive(std::make_shared<const EthernetFrame>(frame));
+    port.Receive(MakeFrame(frame));
     if (&f != &fragments.back())
       CHECK(sink.last == nullptr);
   }
@@ -1102,6 +1102,22 @@ static void TestPfcFrame() {
   CHECK(!Pfc::PfcFrame::TryFromBytes(shortBytes, bad));
 }
 
+static void TestFramePooling() {
+  const std::size_t beforeHeap = FrameStats::HeapAllocations();
+  for (int i = 0; i < 100; ++i) {
+    FramePtr f = MakeFrame(Mac(2, 0, 0, 0, 0, 1), Mac(2, 0, 0, 0, 0, 2),
+                           EthernetFrame::kIPv4, std::vector<uint8_t>(20, 0));
+    CHECK(f != nullptr);
+    CHECK(FrameStats::PooledLive() == 1);
+    FramePtr copy = f;
+    CHECK(copy.get() == f.get());
+    f = nullptr;
+    CHECK(FrameStats::PooledLive() == 1);
+  }
+  CHECK(FrameStats::PooledLive() == 0);
+  CHECK(FrameStats::HeapAllocations() == beforeHeap);
+}
+
 void RunCoreTests()
 {
   TestIpv4();
@@ -1143,4 +1159,5 @@ void RunCoreTests()
   TestAcl();
   TestTimeUnits();
   TestPfcFrame();
+  TestFramePooling();
 }

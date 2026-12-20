@@ -208,7 +208,7 @@ void Link::Transmit(Port *from, const FramePtr &frame)
 
                     EthernetFrame out = *frame;
                     out.payload = frag.ToBytes();
-                    sendFrame(std::make_shared<const EthernetFrame>(out));
+                    sendFrame(MakeFrame(out));
                 }
                 return;
             }

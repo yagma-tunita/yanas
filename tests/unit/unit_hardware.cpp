@@ -44,7 +44,7 @@ static void TestPortQueue() {
   for (int i = 0; i < 3; ++i) {
     EthernetFrame f(Mac("02:00:00:00:40:02"), Mac("02:00:00:00:40:01"),
                     EthernetFrame::kIPv4, std::vector<uint8_t>(20, 0));
-    pa->Send(std::make_shared<const EthernetFrame>(f));
+    pa->Send(MakeFrame(f));
   }
   CHECK(pa->queue.list[0].drops == 1);
   CHECK(pa->queue.list[0].maxDepth == 2);
@@ -60,7 +60,7 @@ static void TestPortQueue() {
     IpPacket ip(Ipv4("10.40.0.1"), Ipv4("10.40.0.2"), IpPacket::kUdp,
                 std::vector<uint8_t>(20, 0));
     ip.ecn = 2;
-    return std::make_shared<const EthernetFrame>(
+    return MakeFrame(
         Mac("02:00:00:00:40:02"), Mac("02:00:00:00:40:01"),
         EthernetFrame::kIPv4, ip.ToBytes());
   };
@@ -174,7 +174,7 @@ static void TestLinkImpair() {
   CHECK(l->lossPct == 0 && l->dupPct == 0 && l->jitter == 0);
   l->SetLoss(100);
   Capture([&]() {
-    t.FindPort("A", 0)->Send(std::make_shared<const EthernetFrame>(
+    t.FindPort("A", 0)->Send(MakeFrame(
         Mac("02:00:00:00:30:02"), Mac("02:00:00:00:30:01"),
         EthernetFrame::kIPv4, std::vector<uint8_t>(20, 0)));
   });
@@ -184,7 +184,7 @@ static void TestLinkImpair() {
   l->SetDup(100);
   l->SetJitter(5);
   Capture([&]() {
-    t.FindPort("A", 0)->Send(std::make_shared<const EthernetFrame>(
+    t.FindPort("A", 0)->Send(MakeFrame(
         Mac("02:00:00:00:30:02"), Mac("02:00:00:00:30:01"),
         EthernetFrame::kIPv4, std::vector<uint8_t>(20, 0)));
   });
@@ -203,7 +203,7 @@ static void TestLinkRate() {
   t.SetEngine(&e);
   CHECK(l != nullptr);
   CHECK(l->rateBps == 10000000000ull);
-  auto frame = std::make_shared<const EthernetFrame>(
+  auto frame = MakeFrame(
       Mac("02:00:00:00:31:02"), Mac("02:00:00:00:31:01"),
       EthernetFrame::kIPv4, std::vector<uint8_t>(1500, 0));
   CHECK(l->SerializationTicks(*frame) == 1220);
@@ -293,7 +293,7 @@ static void TestQueueSched() {
     IpPacket ip(Ipv4("10.42.0.1"), Ipv4("10.42.0.2"), IpPacket::kUdp,
                 std::vector<uint8_t>(20, 0));
     ip.dscp = dscp;
-    return std::make_shared<const EthernetFrame>(
+    return MakeFrame(
         Mac("02:00:00:00:42:02"), Mac("02:00:00:00:42:01"),
         EthernetFrame::kIPv4, ip.ToBytes());
   };

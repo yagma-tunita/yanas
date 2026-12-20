@@ -868,7 +868,7 @@ void Router::SendRipOnPort(Port *p)
     IpPacket pkt(p->ip, Ipv4(224, 0, 0, 9), IpPacket::kUdp, d.ToBytes());
     pkt.ttl = 1;
 
-    p->Send(std::make_shared<const EthernetFrame>(
+    p->Send(MakeFrame(
         Mac(0x01, 0x00, 0x5e, 0x00, 0x00, 0x09), p->mac,
         EthernetFrame::kIPv4, pkt.ToBytes()));
 }
@@ -999,7 +999,7 @@ void Router::OnFrame(Port *port, const FramePtr &frame)
                 {
                     ARP reply = ARP::MakeReply(g.vip, VrrpVirtualMac(g.vrid),
                                                msg.senderIp, msg.senderMac);
-                    port->Send(std::make_shared<const EthernetFrame>(
+                    port->Send(MakeFrame(
                         msg.senderMac, VrrpVirtualMac(g.vrid),
                         EthernetFrame::kARP, reply.ToBytes()));
                     return;
@@ -1132,7 +1132,7 @@ void Router::OnFrame(Port *port, const FramePtr &frame)
                 Mac mac = Ipv4MulticastMac(pkt.dstIp);
                 for(Port *out : *outs)
                     if(out && out != port)
-                        out->Send(std::make_shared<const EthernetFrame>(
+                        out->Send(MakeFrame(
                             mac, out->mac, EthernetFrame::kIPv4,
                             pkt.ToBytes()));
                 pimForwarded = true;
@@ -1177,7 +1177,7 @@ void Router::OnFrame(Port *port, const FramePtr &frame)
         Mac mac = Ipv4MulticastMac(pkt.dstIp);
         for(Port *out : mit->second.out)
             if(out && out != port)
-                out->Send(std::make_shared<const EthernetFrame>(
+                out->Send(MakeFrame(
                     mac, out->mac, EthernetFrame::kIPv4, pkt.ToBytes()));
         return;
     }
@@ -1204,7 +1204,7 @@ void Router::OnFrame(Port *port, const FramePtr &frame)
                 rep.type = IcmpMessage::kEchoReply;
                 Ipv4 src = vipGroup ? pkt.dstIp : me->ip;
                 IpPacket out(src, pkt.srcIp, IpPacket::kIcmp, rep.ToBytes());
-                port->Send(std::make_shared<const EthernetFrame>(
+                port->Send(MakeFrame(
                     frame->src, port->mac, EthernetFrame::kIPv4, out.ToBytes()));
             }
         }
@@ -1333,7 +1333,7 @@ void Router::OnFrame(Port *port, const FramePtr &frame)
         return;
     }
 
-    SendEgress(egress, std::make_shared<const EthernetFrame>(
+    SendEgress(egress, MakeFrame(
         nextMac, egress->mac, EthernetFrame::kIPv4, pkt.ToBytes()), pkt.dscp);
 }
 
@@ -1349,7 +1349,7 @@ void Router::SendIcmp6(Port *egress, const Ipv6 &src, const Ipv6 &dst,
        msg.type == Icmpv6Message::kRouterSolicit ||
        msg.type == Icmpv6Message::kRouterAdvert)
         pkt.hopLimit = 255;
-    egress->Send(std::make_shared<const EthernetFrame>(
+    egress->Send(MakeFrame(
         dstMac, egress->mac, EthernetFrame::kIPv6, pkt.ToBytes()));
 }
 
@@ -1395,7 +1395,7 @@ void Router::FlushPending6(const Ipv6 &neighbor, const Mac &mac)
             ++droppedPending6;
             continue;
         }
-        SendEgress(p.egress, std::make_shared<const EthernetFrame>(
+        SendEgress(p.egress, MakeFrame(
             mac, p.egress->mac, EthernetFrame::kIPv6, p.pkt.ToBytes()));
     }
     pending6.erase(it);
@@ -1512,7 +1512,7 @@ void Router::HandleIpv6(Port *port, const FramePtr &frame)
                 Mac mac = Ipv6MulticastMac(pkt.dstIp);
                 for(Port *out : *outs)
                     if(out && out != port)
-                        out->Send(std::make_shared<const EthernetFrame>(
+                        out->Send(MakeFrame(
                             mac, out->mac, EthernetFrame::kIPv6,
                             pkt.ToBytes()));
                 pim6Forwarded = true;
@@ -1559,7 +1559,7 @@ void Router::HandleIpv6(Port *port, const FramePtr &frame)
             Mac mac = Ipv6MulticastMac(pkt.dstIp);
             for(Port *out : mit->second.out)
                 if(out && out != port)
-                    out->Send(std::make_shared<const EthernetFrame>(
+                    out->Send(MakeFrame(
                         mac, out->mac, EthernetFrame::kIPv6, pkt.ToBytes()));
             return;
         }
@@ -1749,7 +1749,7 @@ void Router::ForwardIpv6(Port *ingress, const FramePtr &frame, Ipv6Packet pkt)
     auto cit = nd6Cache.find(nextHop);
     if(cit != nd6Cache.end())
     {
-        egress->Send(std::make_shared<const EthernetFrame>(
+        egress->Send(MakeFrame(
             cit->second, egress->mac, EthernetFrame::kIPv6, pkt.ToBytes()));
         return;
     }
@@ -1782,7 +1782,7 @@ void Router::SendIcmpError(Port *ingress, const EthernetFrame &origin,
 
     Ipv4 saddr = (source == Ipv4::Any()) ? ingress->ip : source;
     IpPacket out(saddr, pkt.srcIp, IpPacket::kIcmp, err.ToBytes());
-    ingress->Send(std::make_shared<const EthernetFrame>(
+    ingress->Send(MakeFrame(
         origin.src, ingress->mac, EthernetFrame::kIPv4, out.ToBytes()));
 }
 
@@ -1825,7 +1825,7 @@ void Router::FlushPending()
                     ++droppedPending;
                     continue;
                 }
-                SendEgress(pd.egress, std::make_shared<const EthernetFrame>(
+                SendEgress(pd.egress, MakeFrame(
                     mac, pd.egress->mac, EthernetFrame::kIPv4, pd.pkt.ToBytes()),
                     pd.pkt.dscp);
             }
