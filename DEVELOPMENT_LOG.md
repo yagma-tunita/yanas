@@ -4147,6 +4147,18 @@ Conventions:
 
 ---
 
+## Phase 250 — Phase 1 start: multi-flow and traffic matrix (2026-12-21)
+
+- Frozen `v0.2.1` and replaced the main `0.2.0/` version folder with `0.2.1/`.
+- EndDevice now supports multiple concurrent UDP flows; each flow has its own
+  id, destination, count, size, interval and status; `udp-flow-status` lists all.
+- Added `traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]`
+  deterministic flow-matrix builder over IPv4 end devices (all-to-all cap 4096).
+- Added multi-flow unit coverage and `tests/traffic_matrix` scenario; version
+  bumped to 0.2.2 development.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.

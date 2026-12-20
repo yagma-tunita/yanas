@@ -309,13 +309,24 @@ static void TestUdpFlow() {
   b->SetUdpSink(true, 5000);
   a->StartUdpFlow(Ipv4("10.51.0.2"), 5000, 4, 50, 2);
   e.RunUntil(Seconds(60));
-  CHECK(a->udpFlowSent == 4);
-  CHECK(!a->udpFlowActive);
+  CHECK(a->udpFlows.size() == 1);
+  CHECK(a->udpFlows[0].sent == 4);
+  CHECK(!a->udpFlows[0].active);
   CHECK(b->udpSinkPackets == 4);
   CHECK(b->udpSinkBytes == 200);
   a->StartUdpFlow(Ipv4("10.51.0.2"), 5000, 10, 50, 2);
   a->StopUdpFlow();
-  CHECK(!a->udpFlowActive);
+  CHECK(a->udpFlows.empty());
+
+  b->udpSinkPackets = 0;
+  b->udpSinkBytes = 0;
+  a->StartUdpFlow(Ipv4("10.51.0.2"), 5000, 2, 10, Seconds(1));
+  a->StartUdpFlow(Ipv4("10.51.0.2"), 5000, 3, 20, Seconds(1));
+  e.RunUntil(Seconds(80));
+  CHECK(a->udpFlows.size() == 2);
+  CHECK(!a->udpFlows[0].active && !a->udpFlows[1].active);
+  CHECK(b->udpSinkPackets == 5);
+  CHECK(b->udpSinkBytes == 80);
 }
 
 static void TestPingEndToEnd() {

@@ -11,7 +11,7 @@ and bundled Lua, all on a deterministic engine. (Former GUI/web front ends and t
 are archived under `legacy/`.)
 It is free software under the GNU GPL v3.0 or later.
 
-> **0.2.1 development branch.** This branch is the working tree for the next
+> **0.2.2 development branch.** This branch is the working tree for the next
 > simulator-foundation release. The 0.1.0 beta release remains available at
 > `release/0.1.0` and tag `v0.1.0-beta`.
 
@@ -32,7 +32,7 @@ and outputs on the local machine.
 
 The engine runs on a logical clock, wire formats are byte-accurate, and the
 sources are dependency-free and comment-free (all documentation is here and in
-`DEVELOPMENT_LOG.md`). Version: `VERSION` (currently 0.2.1 development).
+`DEVELOPMENT_LOG.md`). Version: `VERSION` (currently 0.2.2 development).
 
 ---
 
@@ -994,6 +994,7 @@ udp-sink-status <device>
 udp-flow   <device> <dst> <dport> <count> <size> <interval>
 udp-flow-stop <device>
 udp-flow-status <device>
+traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]
 multicast-send <device> <group> <dport> <text...> # send IPv4 multicast
 igmp-join  <device> <group>                    # join a multicast group
 igmp-leave <device> <group>                    # leave a multicast group

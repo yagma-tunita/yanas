@@ -64,13 +64,19 @@ struct EndDevice : Device
     uint16_t udpSinkPort = 5000;
     uint64_t udpSinkPackets = 0;
     uint64_t udpSinkBytes = 0;
-    bool udpFlowActive = false;
-    Ipv4 udpFlowDst;
-    uint16_t udpFlowPort = 5000;
-    uint32_t udpFlowCount = 0;
-    uint32_t udpFlowSent = 0;
-    uint32_t udpFlowSize = 64;
-    uint64_t udpFlowInterval = Seconds(1);
+    struct UdpFlowState
+    {
+        uint64_t id = 0;
+        Ipv4 dst;
+        uint16_t port = 5000;
+        uint32_t count = 0;
+        uint32_t sent = 0;
+        uint32_t size = 64;
+        uint64_t interval = Seconds(1);
+        bool active = false;
+    };
+    std::vector<UdpFlowState> udpFlows;
+    uint64_t nextUdpFlowId = 1;
     uint64_t udpFlowGen = 0;
     bool snmpPending = false;
     uint32_t snmpRequestId = 1;
@@ -465,10 +471,10 @@ struct EndDevice : Device
                         const std::string &payload, Port *egress);
     void SetUdpEcho(bool on, uint16_t port = 7);
     void SetUdpSink(bool on, uint16_t port = 5000);
-    void StartUdpFlow(Ipv4 dst, uint16_t port, uint32_t count,
-                      uint32_t size, uint64_t interval);
+    uint64_t StartUdpFlow(Ipv4 dst, uint16_t port, uint32_t count,
+                          uint32_t size, uint64_t interval);
     void StopUdpFlow();
-    void OnUdpFlowTick(uint64_t gen);
+    void OnUdpFlowTick(uint64_t id, uint64_t gen);
     void SetTcpEcho(bool on, uint16_t port = 0);
     void TcpEchoClient(Ipv4 targetIp, uint16_t dstPort, const std::string &text);
     void SetTcpListen(bool on, uint16_t port = 0);

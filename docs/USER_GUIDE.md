@@ -152,6 +152,7 @@ udp-sink-status <device>
 udp-flow   <device> <dst> <dport> <count> <size> <interval>
 udp-flow-stop <device>
 udp-flow-status <device>
+traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]
 multicast-send <device> <group> <dport> <text...>
 igmp-join  <device> <group>
 igmp-leave <device> <group>

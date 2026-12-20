@@ -92,6 +92,7 @@ namespace
         { "udp-flow", "udp-flow <device> <dst> <dport> <count> <size> <interval>" },
         { "udp-flow-stop", "udp-flow-stop <device>" },
         { "udp-flow-status", "udp-flow-status <device>" },
+        { "traffic-matrix", "traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]" },
         { "multicast-send", "multicast-send <device> <group> <dport> <text...>" },
         { "igmp-join", "igmp-join <device> <group>" },
         { "igmp-leave", "igmp-leave <device> <group>" },

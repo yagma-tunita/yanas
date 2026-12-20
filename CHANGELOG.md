@@ -2,7 +2,17 @@
 
 All notable changes to yanas net are recorded here.
 
-## 0.2.1 — development
+## 0.2.2 — development
+
+- Multiple concurrent UDP flows per end device (`udp-flow` now appends a flow
+  instead of replacing the previous one); `udp-flow-status` lists each flow.
+- `traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]` builds
+  deterministic all-to-all, ring, or hotspot flow matrices over IPv4 hosts.
+- Traffic matrix scenario and multi-flow unit coverage.
+- `v0.2.1` is frozen as the hardware/performance baseline; main exposes the
+  0.2.1 version folder.
+
+## 0.2.1 — frozen
 
 - Priority flow control (IEEE 802.1Qbb): `pfc <dev:idx> on|off`,
   `xoff <bytes>`, `xon <bytes>`, `pause <duration>`, `status`. A queue that

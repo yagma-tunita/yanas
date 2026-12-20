@@ -1,0 +1,10 @@
+traffic-matrix ring hosts=3 flows=3
+udp-flow A flows=1 active=0
+  flow 1 active=off sent=2 remaining=0 dst=10.60.0.2 port=5000 size=64 interval=1000000000
+udp-flow B flows=1 active=0
+  flow 1 active=off sent=2 remaining=0 dst=10.60.0.3 port=5000 size=64 interval=1000000000
+udp-flow C flows=1 active=0
+  flow 1 active=off sent=2 remaining=0 dst=10.60.0.1 port=5000 size=64 interval=1000000000
+udp-sink A enabled=on port=5000 packets=2 bytes=128
+udp-sink B enabled=on port=5000 packets=2 bytes=128
+udp-sink C enabled=on port=5000 packets=2 bytes=128
