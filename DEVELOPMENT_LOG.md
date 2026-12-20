@@ -4031,6 +4031,42 @@ Conventions:
 
 ---
 
+## Phase 247 — Principle-level performance: P4 part 1 and P1 (2026-12-17)
+
+- `Engine::Run`/`RunUntil` hoist the `shouldStop` emptiness check out of the
+  per-event loop (`349cd97`).
+- `Topology` keeps a `std::unordered_map<std::string, Device *>` index next to
+  the ordered device map; `FindDevice` hits the index and falls back to the map
+  on a miss, filling the index lazily. `Clear`, `RemoveDevice` and
+  `RenameDevice` keep it in sync (`51345ee`).
+- New `engine/EventPool.hpp`: slab allocator (256 slots per slab, 128-byte
+  slots, intrusive free list, oversized requests refused) with `TestEventPool`
+  coverage (`1f828e2`).
+- New `engine/Event.cpp` + class-level `Event::operator new/delete`: every
+  event object — including everything created through `std::make_unique` —
+  allocates from the slab, so the dozens of `std::make_unique<XxxEvent>` call
+  sites needed no change. A 16-byte header carries a pooled magic so `delete`
+  never has to guess; objects larger than a slot fall back to the global
+  allocator. `EventStats::PooledLive()` / `HeapAllocations()` expose the
+  counters; `TestEventPooling` asserts 100 allocate/free cycles leave no live
+  slot behind and allocate no heap block (`f6e67e1`).
+- One real defect found by measurement: with the slot sized 128 bytes and a
+  16-byte header in front, the payload room was 112 bytes and the unit binary
+  exited silently with no verdict at all. Slots are now `payload + header`
+  (144 bytes) and the suite reports normally.
+- Measured on the same workstation (`build\bench.ps1`, min of 3):
+  - `bench` 3.53M -> **10.30M events/s**
+  - `load_noq` 48.6 -> **36.3 ms**
+  - `load_wrr` 46.8 -> **35.9 ms**
+  - `load_q2` 35.8 -> 40.8 ms (inside this machine's run-to-run noise)
+  The wall-clock numbers on this machine swing by tens of percent, so the
+  deterministic evidence is the counter test above; the timings are indicative
+  only.
+- Verified: 2179 unit checks, 228 Windows scenarios, golden state 4/4, golden
+  trace 4/4, `-Wall -Wextra` clean.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.
