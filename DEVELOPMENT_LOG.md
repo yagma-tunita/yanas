@@ -4109,6 +4109,44 @@ Conventions:
 
 ---
 
+## Phase 249 — Principle-level performance: P3 timing wheel, version 0.2.1 (2026-12-20)
+
+- The event queue is a four-level hierarchical timing wheel (64 slots x 6 bits
+  per level, 1 ns granularity, 2^24 ns horizon) in front of the previous binary
+  heap, which stays as the overflow for events beyond the horizon and for
+  events scheduled behind the cursor (`ec08916`).
+- Invariants, with d = `time - cursor`: level 0 holds d < 64, level l > 0 holds
+  2^(6l) <= d < 2^(6(l+1)). They guarantee the earliest event sits in the
+  lowest non-empty level and, inside it, in the first non-empty slot scanning
+  forward from the cursor's own slot, so `Seek()` only moves the cursor forward
+  and cascades the buckets it passes.
+- Ordering is unchanged (ascending `time`, then `seq`). Level-0 buckets are
+  kept sorted by `seq`, because a bucket cascaded down from a coarser level can
+  be older than events already queued for the same timestamp.
+- Two defects the differential harness caught before the code was committed:
+  (a) cascading on "is the cursor's own slot occupied at level l" spins forever
+  — slot equality only compares the low 6 bits, so an event exactly 64 slots
+  ahead aliases onto the cursor's slot; cascading is driven by the cursor's
+  window index (`cursor >> 6l`) instead. (b) A per-pop temporary vector made
+  every cascade allocate; a reused scratch buffer removes that.
+- `EventQueue::Top()` is no longer const (peeking may advance the cursor); all
+  callers already had a non-const queue.
+- `TestEventQueueOrder`: 800 events in random order (three quarters inside the
+  horizon, one quarter beyond it) must pop in exactly sorted (time, seq) order
+  with `Top()` agreeing with `Pop()`, plus an event scheduled behind the cursor
+  and a `Clear()` reuse check.
+- `VERSION` and `app/Version.hpp` are 0.2.1 (`31d8b13`); all of this work stays
+  in 0.2.1.
+- Verified: 2593 unit checks, 228 Windows scenarios, golden state 4/4, golden
+  trace 4/4, `-Wall -Wextra` clean. `build\bench.ps1`: `bench` **12.30M** and
+  **12.15M** events/s in two consecutive runs (10.30M after P1), reproducible
+  run to run; `load_*` timings still swing by tens of percent. Queue-only
+  comparison on the same 500k events, wheel vs the previous heap: 62.6 ms vs
+  167.3 ms for a same-timestamp burst, 84.4 ms vs 840.4 ms for random delays
+  under 1 ms.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.

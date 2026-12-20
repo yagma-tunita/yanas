@@ -13,6 +13,14 @@ All notable changes to yanas net are recorded here.
   (no drops). Pause frames are ordinary link traffic, so they are serialized,
   delayed and can be lost like any other frame. New codec
   `core/PfcFrame.{hpp,cpp}`, `Port::PfcState` state and `Port::SendPfcPause`.
+- Internal performance pass (no behaviour change): events are allocated from a
+  slab pool instead of the heap, Ethernet frames are pooled behind a
+  non-atomic intrusive `FramePtr` instead of `std::shared_ptr`, and the event
+  queue is a four-level timing wheel with the old binary heap as its overflow.
+  `state` JSON is built into one pre-reserved buffer, device name lookup is
+  O(1), and the engine run loop hoists its `shouldStop` check. `bench 500000`
+  goes from 3.53M to ~12.2M events/s on the development machine.
+- `VERSION` and `app/Version.hpp` are now 0.2.1.
 
 ## 0.2.0 — development
 
