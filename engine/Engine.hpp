@@ -23,6 +23,7 @@ struct Engine: Scheduler, Clock
     std::function<void(uint64_t, uint64_t, const char *)> trace;
     std::function<void(uint64_t, const EthernetFrame &)> frameTap;
     std::function<bool()> shouldStop;
+    std::function<void()> progress;
     bool stopped = false;
 
     bool Step();

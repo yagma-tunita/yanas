@@ -695,6 +695,32 @@ once the average reaches `max`, where the standard curve goes to 1.0.
 `state` reports the link counters (`linkBusyNs`, `linkFrames`, `linkBytes`,
 `linkDrops`) and, for a pooled switch, `bufferUsed` / `bufferBytes`.
 
+## 9.1 Live monitor window (0.2.2)
+
+When the simulator starts an interactive session (no file or `-i scene`), it
+tries to open a second terminal window automatically. The initial window stays
+the command console; the second window is a read-only live dashboard refreshed
+from a temporary snapshot file:
+
+- overview: simulation time, throughput, frame/drop counts, queue depth,
+  ECN/PFC and node crash/boot/downtime totals;
+- nodes: state, crash/boot counters, downtime, rx/tx/drop totals;
+- ports/links: endpoint state, peer, rate, frames/bytes/drops and queue totals;
+- queues: active queue depth, drops, RED/ECN, served and delay metrics;
+- flows: UDP flow id, state and sent/remaining counts;
+- faults: scheduled link/port faults and crash/recovery schedules.
+
+The monitor is strictly read-only and does not schedule simulation events;
+interactive commands continue to be entered in the initial console window.
+Auto-open is skipped when stdin is not a terminal or `CI` is set. Use
+`--monitor off` to disable it. If no terminal emulator is available (or on
+WSL/SSH), run the printed snapshot path in another terminal:
+
+`ysn --monitor attach <snapshot-path>`
+
+The monitor window closes when the interactive session exits; attach mode
+exits when the session stops or the snapshot disappears.
+
 ## 10. Troubleshooting
 
 - `error: unknown device 'X'` — check `add-device` names and `state`.

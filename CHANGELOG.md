@@ -24,6 +24,11 @@ All notable changes to yanas net are recorded here.
   deterministic batch selectors (`@group`, globs, `all`, `%` sample + seed),
   scheduled `fault crash at|every` with optional automatic recovery, and
   crash metrics in `experiment-report`.
+- Live monitor window (interactive): automatic separate read-only terminal
+  dashboard (overview, nodes, ports/links, queues, flows, faults/crash
+  schedules), refreshed from a read-only snapshot channel after commands and
+  during long `run` calls; `--monitor auto|off|attach <snapshot>` with
+  headless/CI auto-open suppression and manual attach fallback.
 - Documentation: command naming conventions are in `docs/COMMAND_NAMING.md`.
   YN syntax definition is explicitly deferred until the later file-format
   stage.

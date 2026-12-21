@@ -23,6 +23,8 @@
 
 #include "LineEditor.hpp"
 
+#include "Monitor.hpp"
+
 #include <fstream>
 
 #include <iostream>
@@ -187,7 +189,8 @@ static void PrintUsage(const char *prog)
               << "      --expect-digest <hex>  fail if the state digest differs\n"
               << "  -f, --file <path>   run a scene/script file\n"
               << "      --param name=value  substitute {{name}} in a .txt script\n"
-              << "      --sweep name=v1,v2,...  run script per value, emit CSV metrics\n\n"
+              << "      --sweep name=v1,v2,...  run script per value, emit CSV metrics\n"
+              << "      --monitor auto|off|attach <snapshot>  live monitor window (interactive)\n\n"
               << "Files:\n"
               << "  .yn / .json   load a scene (topology)\n"
               << "  .lua          run a Lua script\n"
@@ -203,7 +206,7 @@ static void PrintUsage(const char *prog)
               << "  echo \"guide ospf6\" | " << prog << "\n\n"
               << "Press Ctrl-C to interrupt a running simulation.\n";
 }
-static void RunInteractive(CommandContext &ctx)
+static void RunInteractive(CommandContext &ctx, MonitorSession *monitor = nullptr)
 {
     const char *home = std::getenv("HOME");
     std::string hist = (home ? std::string(home) : std::string(".")) + "/.yanas_history";
@@ -317,6 +320,8 @@ static void RunInteractive(CommandContext &ctx)
         {
             std::cerr << "error: " << e.what() << "\n";
         }
+        if(monitor)
+            monitor->Publish(*ctx.topo, *ctx.engine, true);
     }
     LineEditor::SaveHistory(hist);
 }
@@ -684,6 +689,25 @@ static int RunInit(int argc, char **argv)
 }
 int main(int argc, char **argv)
 {
+    for(int i = 1; i < argc; ++i)
+    {
+        if(std::string(argv[i]) == "--monitor-child")
+        {
+            if(i + 1 >= argc)
+            {
+                std::cerr << "error: --monitor-child needs a snapshot path\n";
+                return 2;
+            }
+            std::string snapshot = argv[++i];
+            std::string title = "yanas net monitor";
+            while(i + 2 < argc && std::string(argv[i + 1]) == "--monitor-title")
+            {
+                title = argv[i + 2];
+                i += 2;
+            }
+            return RunMonitorChild(snapshot, title) ? 0 : 1;
+        }
+    }
     if(argc >= 2 && std::string(argv[1]) == "init")
         return RunInit(argc, argv);
     Engine engine;
@@ -718,6 +742,8 @@ int main(int argc, char **argv)
     std::map<std::string, std::string> runParams;
     std::string sweepName;
     std::vector<std::string> sweepValues;
+    std::string monitorMode = "auto";
+    std::string monitorAttachPath;
     for(int i = 1; i < argc; ++i)
     {
         std::string a = argv[i];
@@ -766,6 +792,38 @@ int main(int argc, char **argv)
                 return 2;
             }
             expectDigest = argv[++i];
+        }
+        else if(a == "--monitor" || a.rfind("--monitor=", 0) == 0)
+        {
+            std::string val;
+            if(a == "--monitor")
+            {
+                if(i + 1 >= argc)
+                {
+                    std::cerr << "error: --monitor needs auto|off|attach\n";
+                    return 2;
+                }
+                val = argv[++i];
+            }
+            else
+                val = a.substr(10);
+            if(val == "off" || val == "auto" || val == "on")
+                monitorMode = val;
+            else if(val == "attach")
+            {
+                if(i + 1 >= argc)
+                {
+                    std::cerr << "error: --monitor attach needs a snapshot path\n";
+                    return 2;
+                }
+                monitorMode = "attach";
+                monitorAttachPath = argv[++i];
+            }
+            else
+            {
+                std::cerr << "error: --monitor expects auto|off|attach <snapshot>\n";
+                return 2;
+            }
         }
         else if(a == "--param")
         {
@@ -914,6 +972,15 @@ int main(int argc, char **argv)
         }
         return RunSweep(file, runParams, sweepName, sweepValues, keepGoing);
     }
+    if(monitorMode == "attach")
+    {
+        if(monitorAttachPath.empty())
+        {
+            std::cerr << "error: --monitor attach needs a snapshot path\n";
+            return 2;
+        }
+        return RunMonitorChild(monitorAttachPath, "yanas net monitor") ? 0 : 1;
+    }
     ctx.quiet = quiet;
     if(jobs > 0)
     {
@@ -956,9 +1023,41 @@ int main(int argc, char **argv)
                      << ",\"event\":" << JsonString(name) << "}\n";
         };
     }
+    MonitorSession monitor;
+    MonitorSession *monitorPtr = nullptr;
+    const std::string selfExe = std::filesystem::absolute(argv[0]).string();
+    auto startMonitor = [&]() {
+        if(monitorPtr || monitorMode == "off")
+            return;
+        if(monitorMode == "auto" &&
+           (!IsInteractiveTerminal() || std::getenv("CI") != nullptr))
+            return;
+        if(!monitor.Start(topo, engine, selfExe, true))
+        {
+            std::cerr << "monitor: cannot create snapshot\n";
+            return;
+        }
+        monitorPtr = &monitor;
+        engine.progress = [&]() { monitor.Publish(topo, engine, false); };
+        if(monitor.spawned)
+            std::cout << "monitor: live window opened (snapshot "
+                      << monitor.snapshotPath << ")\n";
+        else
+            std::cout << "monitor: auto-open unavailable; run 'ysn --monitor attach "
+                      << monitor.snapshotPath << "' in another terminal\n";
+    };
+    auto stopMonitor = [&]() {
+        if(!monitorPtr)
+            return;
+        engine.progress = nullptr;
+        monitor.Stop();
+        monitorPtr = nullptr;
+    };
     if(!haveFile)
     {
-        RunInteractive(ctx);
+        startMonitor();
+        RunInteractive(ctx, monitorPtr);
+        stopMonitor();
         return 0;
     }
     int status = 0;
@@ -992,6 +1091,10 @@ int main(int argc, char **argv)
         }
     }
     if(forceInteractive)
-        RunInteractive(ctx);
+    {
+        startMonitor();
+        RunInteractive(ctx, monitorPtr);
+        stopMonitor();
+    }
     return status;
 }

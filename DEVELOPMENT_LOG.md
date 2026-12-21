@@ -4220,6 +4220,28 @@ Conventions:
 
 ---
 
+## Phase 254 — Live monitor window (2026-12-21)
+
+- Added `app/Monitor.{hpp,cpp}` and `--monitor auto|off|attach <snapshot>`:
+  interactive sessions create a temporary snapshot channel and launch a
+  separate read-only monitor terminal when available (Windows `start`,
+  Linux terminal emulators, macOS Terminal `.command`). Manual attach works in
+  the current terminal for WSL/SSH/headless environments.
+- Snapshot writer emits compact `V/T/D/P/Q/F/X/M/E` records: simulation time,
+  device lifecycle/counters, ports/links/queues, UDP flows, faults/crash
+  schedules and aggregate metrics (including crash/downtime fields).
+- Dashboard renders overview, nodes, ports/links, queues, flows and fault/crash
+  sections, with stable truncation for large models; refresh is throttled
+  (`100 ms`) and runs on the simulation thread from an `Engine::progress`
+  callback every 16384 steps plus forced publication after each interactive
+  command. It never schedules events or changes deterministic results.
+- Auto-open disabled for non-TTY stdin and `CI`; `--monitor off` disables it.
+  Monitor closes via a stop marker when the interactive session exits.
+- Verified manual snapshot/attach rendering under WSL; Linux/Windows builds
+  and full unit/scenario suites pass.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.

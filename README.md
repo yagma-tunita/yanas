@@ -877,7 +877,7 @@ creates `lab.txt`, `README.md`, `.gitignore`, and `.ysn-project`.
 
 Options: `-h/--help`, `--version`, `--features`, `-q/--quiet`,
 `--keep-going`, `--no-lua`, `-i/--interactive`, `--json`, `--log <file>`,
-`--digest`, `--expect-digest <hex>`, `--report`, `--check`, `--strict`, `--trace <file>`, `--jobs <n>`, `--param <name>=<value>`, `--sweep <name>=<v1,v2,...>`, `-f/--file <path>`. Files are chosen by extension: `.yn`/`.json` scene,
+`--digest`, `--expect-digest <hex>`, `--report`, `--check`, `--strict`, `--trace <file>`, `--jobs <n>`, `--param <name>=<value>`, `--sweep <name>=<v1,v2,...>`, `--monitor auto|off|attach <snapshot>`, `-f/--file <path>`. Files are chosen by extension: `.yn`/`.json` scene,
 `.lua` script, otherwise a `.txt` line-command script.
 
 `--jobs N file1 file2...` runs independent scenarios in parallel child processes
@@ -1349,6 +1349,26 @@ serialization is the larger of the link and NIC serialization.
   `set-device <name> mtbf <seconds> [mttr <seconds>]` runs the same process but
   takes the whole device down (`device-down`).
   `fault-stats <device>` reports injected, random and recovered counters.
+
+### Live monitor window
+
+In interactive mode (no file, or `-i/--interactive` with a file), the CLI
+automatically opens a separate read-only monitor terminal window when a
+terminal emulator is available. The initial terminal remains the command
+console; the monitor window renders a live dashboard with overview metrics,
+nodes, ports/links, queues, flows and fault/crash schedules.
+
+The monitor updates from a temporary snapshot file refreshed after every
+command and periodically during long `run` commands. Refresh is read-only and
+never inserts simulation events, timers or commands, so scenario results and
+digests are unchanged. Commands are accepted only in the initial console
+window.
+
+Use `--monitor off` to disable auto-open, or `--monitor attach <snapshot>` to
+run the monitor in the current terminal (useful on headless/WSL/SSH systems or
+when the snapshot path is printed because no terminal emulator was found).
+Auto-open is skipped for non-TTY input and when `CI` is set. The snapshot path
+is printed in the control window when the monitor starts.
 
 ### Priority flow control (802.1Qbb PFC)
 
