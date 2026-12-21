@@ -2,7 +2,7 @@
 
 All notable changes to yanas net are recorded here.
 
-## 0.2.2 ? release candidate (2026-12-21)
+## 0.2.2 ? 2026-12-21
 
 - Scope cleanup: fixed topology generators (`leaf-spine`/`clos`, `fat-tree`,
   `hypercube`) and `traffic-matrix` moved to the 0.3 model archive; 0.2 keeps

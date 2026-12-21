@@ -4272,8 +4272,10 @@ Conventions:
 - Updated README, CHANGELOG (`0.2.2 ? release candidate`), and added the 0.2.2
   release-notes section. Fixed topology generators/traffic-matrix remain on
   `0.3-models-archive`; YN syntax remains a 0.3 deliverable.
-- Quality gate for closure: unit, Linux/Windows scenarios, golden corpora,
-  fuzz, pcapcheck, soak and performance checks.
+- Quality gate for closure: 2615 unit checks, 268 Linux / 246 Windows
+  scenarios, golden corpora, 200k fuzz iterations, pcapcheck, soak and
+  performance checks (28.45M events/s) pass; tagged `v0.2.2` and updated main's
+  visible version directory to `0.2.2`.
 
 ---
 

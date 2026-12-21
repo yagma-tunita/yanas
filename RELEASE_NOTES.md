@@ -1,6 +1,6 @@
-# yanas net 0.2.2 release candidate
+# yanas net 0.2.2
 
-This release stabilizes the 0.2.x simulator-foundation line and closes the
+The 0.2.2 release stabilizes the 0.2.x simulator-foundation line and closes the
 hardware, runtime-control, observability and scripting work before the 0.3
 data-center model series.
 
