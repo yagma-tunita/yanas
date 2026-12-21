@@ -23,7 +23,7 @@ and checksums](https://github.com/yagma-tunita/yanas-net-dcn/releases/latest)
 | Folder | Version | Status | Source |
 | --- | --- | --- | --- |
 | [0.1.0](0.1.0/README.md) | 0.1.0 beta | Released / frozen | `release/0.1.0`, tag `v0.1.0-beta` |
-| [0.2.1](0.2.1/README.md) | 0.2.1 development | Active | `0.2.0` branch, tag `v0.2.1` |
+| [0.2.2](0.2.2/README.md) | 0.2.2 | Released / frozen | `0.2.0` branch, tag `v0.2.2` |
 
 `yanas net` is an **offline local tool**: it requires no internet access and
 contacts no external services. Install it, run it, and keep all scenes, captures,
