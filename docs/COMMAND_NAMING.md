@@ -55,6 +55,20 @@ The first commands are:
 
 Groups are generic: no fixed topology or workload model is implied.
 
+## Target selectors
+
+Commands that act on one or many devices (initially `node` and `fault crash`)
+accept the same selector grammar:
+
+- one device name;
+- `@group` or `group:<name>` for group members;
+- `all` or `*` for every device;
+- a glob such as `H*` or `SW?`;
+- a `%` sample suffix such as `all%50` or `@edge%50`;
+- `seed:<value>` to make sample selection reproducible.
+
+Selected devices are deduplicated and processed in stable device-name order.
+
 ## Inspection and validation
 
 - `ports <device>` lists port indexes, names and counters.

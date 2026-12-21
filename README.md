@@ -1329,6 +1329,20 @@ serialization is the larger of the link and NIC serialization.
   it. `fault every <period> <dev:idx|device> down|up [<count>]` repeats the
   action every period (count omitted = until `fault clear`) and
   `fault flap <dev:idx> <down> <up>` bounces a port up and down for ever.
+- Node crash lifecycle: `node crash <targets...>`,
+  `node recover|boot <targets...> [cold|warm]`, `node status [targets...]`.
+  A crash stops local traffic, clears egress queues (counted as
+  `crashDropFrames`/`crashDropBytes`), and marks the device down; `cold`
+  recovery resets dynamic state (ARP/ND, pending pings, UDP flows, TCP state,
+  DNS cache, dynamic routing/protocol sessions) while retaining static
+  configuration, and `warm` keeps runtime state and resumes active UDP flows.
+  Targets support device names, groups (`@name` or `group:name`), wildcards,
+  `all`/`*` and deterministic `%` samples with `seed:<value>`.
+  `fault crash at <time> <targets...> [recover <duration>] [cold|warm]` and
+  `fault crash every <period> <targets...> [recover <duration>] [cold|warm] [count <n>]`
+  schedule one or repeating batch crashes; `fault clear` cancels pending
+  crash/recovery events. `node status` and `experiment-report` expose crash
+  counters and downtime.
 - `set-port <dev:idx> mtbf <seconds> [mttr <seconds>]` adds a random failure
   process: an exponential inter-arrival time is sampled from a fixed-seed RNG,
   the port goes down and, with MTTR configured, comes back and resamples.

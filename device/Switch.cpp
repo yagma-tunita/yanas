@@ -114,6 +114,24 @@ void Switch::ReleaseBuffer(uint64_t bytes)
     bufferUsed = bufferUsed >= bytes ? bufferUsed - bytes : 0;
 }
 
+void Switch::OnColdBoot(uint64_t now)
+{
+    macTable.clear();
+    lastSweep = now;
+    bufferUsed = 0;
+    fabricBusyUntil = 0;
+    dhcpBindings.clear();
+    dhcpClientPorts.clear();
+    igmpMembers.clear();
+    mldMembers.clear();
+    const bool stp = stpEnabled;
+    if(stp)
+    {
+        SetStpEnabled(false);
+        SetStpEnabled(true);
+    }
+}
+
 void Switch::OnFrame(Port *port, const FramePtr &frame)
 {
     if(!port) return;

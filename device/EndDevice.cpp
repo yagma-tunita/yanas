@@ -249,6 +249,43 @@ namespace
 
 }
 
+void EndDevice::OnColdBoot(uint64_t)
+{
+    arp.cache.clear();
+    pendingPings.clear();
+    pendingPing6.clear();
+    pendingArpCounts.clear();
+    outstanding.clear();
+    outstanding6.clear();
+    ndCache.clear();
+    traceActive = false;
+    traceActive6 = false;
+    udpFlows.clear();
+    ++udpFlowGen;
+    for(TcpConnection &conn : tcpConns)
+        conn.Abort();
+    tcpClient.active = false;
+    tcpSrvActive = false;
+    tcpLastConn = nullptr;
+    dnsCache.clear();
+    dnsLru.clear();
+    dnsRetryEvent = nullptr;
+    ++dnsTimerGen;
+    snmpPending = false;
+    snmpV3Pending = false;
+    snmpV3State = 0;
+}
+
+void EndDevice::OnWarmBoot(uint64_t)
+{
+    if(!scheduler)
+        return;
+    for(const UdpFlowState &f : udpFlows)
+        if(f.active && f.sent < f.count)
+            scheduler->ScheduleAfter(0,
+                std::make_unique<UdpFlowEvent>(this, f.id, udpFlowGen));
+}
+
 void EndDevice::OnFrame(Port *port, const FramePtr &frame)
 {
     if (!port)
@@ -1065,7 +1102,7 @@ void EndDevice::StopUdpFlow()
 
 void EndDevice::OnUdpFlowTick(uint64_t id, uint64_t gen)
 {
-    if(gen != udpFlowGen)
+    if(gen != udpFlowGen || IsCrashed())
         return;
     for(UdpFlowState &f : udpFlows)
     {

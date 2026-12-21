@@ -1,0 +1,5 @@
+ping reply from 192.168.3.1 seq=1 time=20000000860
+crashed 1 device(s) at 180000000000
+recovered 1 device(s) at 181000000075 cold
+ping reply from 192.168.3.1 seq=2 time=12000000516
+node R2 state=up crashes=1 boots=1 cold=1 warm=0 lastCrash=180000000000 lastBoot=181000000075 downNs=1000000075 crashDropFrames=0 crashDropBytes=0

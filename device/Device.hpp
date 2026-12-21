@@ -23,7 +23,22 @@ struct Device
         uint64_t expires = 0;
     };
 
+    struct Lifecycle
+    {
+        bool crashed = false;
+        uint64_t crashes = 0;
+        uint64_t boots = 0;
+        uint64_t coldBoots = 0;
+        uint64_t warmBoots = 0;
+        uint64_t lastCrashAt = 0;
+        uint64_t lastBootAt = 0;
+        uint64_t downTicks = 0;
+        uint64_t crashDroppedFrames = 0;
+        uint64_t crashDroppedBytes = 0;
+    };
+
     std::vector<Port*> portList;
+    Lifecycle lifecycle;
     Clock *clock = nullptr;
     Scheduler *scheduler = nullptr;
     bool lldpEnabled = false;
@@ -62,6 +77,13 @@ struct Device
 
     virtual void OnLinkUp(Port *) {}
     virtual void OnLinkDown(Port *) {}
+    bool IsCrashed() const { return lifecycle.crashed; }
+    bool Crash(uint64_t now);
+    bool Boot(bool cold, uint64_t now);
+    uint64_t Downtime(uint64_t now) const;
+    virtual void OnCrash(uint64_t) {}
+    virtual void OnColdBoot(uint64_t) {}
+    virtual void OnWarmBoot(uint64_t) {}
     virtual bool FragmentIpv6AtEgress() const { return false; }
     virtual uint64_t EgressRateLimit() const { return 0; }
     virtual bool TryReserveBuffer(uint64_t) { return true; }

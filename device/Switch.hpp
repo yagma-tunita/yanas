@@ -86,6 +86,7 @@ struct Switch : Device
     std::map<Ipv6, std::set<Port*>> mldMembers;
 
     void OnFrame(Port* port, const FramePtr &frame) override;
+    void OnColdBoot(uint64_t now) override;
     bool TryReserveBuffer(uint64_t bytes) override;
     void ReleaseBuffer(uint64_t bytes) override;
     void SetSpan(Port *source, Port *dest)

@@ -4196,6 +4196,30 @@ Conventions:
 
 ---
 
+## Phase 253 — Node crash and hot recovery (2026-12-21)
+
+- Added `Device::Lifecycle` counters and `Crash(now)` / `Boot(cold, now)`:
+  a crash marks all ports device-down, clears queued egress frames (released
+  from switch shared buffers), clears fragment buffers/PFC pause state and
+  records crash/dropped-frame statistics.
+- Cold recovery resets dynamic state: EndDevice ARP/ND, pending pings, UDP
+  flows, TCP connections (aborted), DNS cache; Router OSPF/OSPFv3/BGP/RIP
+  sessions and dynamic routes, then restarts enabled protocols; Switch MAC
+  table, snooping state, shared buffer and STP. Warm recovery keeps runtime
+  state and reschedules active UDP flows.
+- `node crash <targets...>`, `node recover|boot <targets...> [cold|warm]`,
+  `node status [targets...]`; deterministic target resolver supports device
+  names, `@group`/`group:name`, globs, `all`/`*`, percentage sampling with
+  `seed:<value>`.
+- `fault crash at <time> ... [recover <duration>] [cold|warm]` and
+  `fault crash every <period> ... [count <n>]`; `fault list`/`clear` handle
+  crash schedules and recovery events. `experiment-report` adds crash/boot,
+  downtime and crash-drop columns.
+- Scenarios: `tests/node_crash.txt`, `node_warm.txt`, `node_batch.txt`,
+  `node_router.txt` (OSPF cold recovery).
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.

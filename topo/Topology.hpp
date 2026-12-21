@@ -43,6 +43,8 @@ struct Topology
         uint64_t period = 0;
         uint64_t count = 0;
         uint64_t up = 0;
+        uint64_t recoverAfter = 0;
+        std::string mode = "cold";
         std::shared_ptr<FaultCancel> cancel;
     };
 

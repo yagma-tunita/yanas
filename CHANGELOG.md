@@ -19,6 +19,11 @@ All notable changes to yanas net are recorded here.
   names; named ports (`device:name`) resolve in all port-referencing commands
   and persist in scenes; `port-name`, `group`, `describe`, `show` object forms
   and `validate` alias added.
+- Node crash/hot recovery: `node crash|recover|boot|status`, cold/warm
+  recovery semantics, lifecycle counters, crash-dropped queue accounting,
+  deterministic batch selectors (`@group`, globs, `all`, `%` sample + seed),
+  scheduled `fault crash at|every` with optional automatic recovery, and
+  crash metrics in `experiment-report`.
 - Documentation: command naming conventions are in `docs/COMMAND_NAMING.md`.
   YN syntax definition is explicitly deferred until the later file-format
   stage.

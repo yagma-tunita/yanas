@@ -1,0 +1,10 @@
+node A state=up crashes=0 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+node B state=up crashes=0 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+crashed 1 device(s) at 3000000043
+node A state=crashed crashes=1 boots=0 cold=0 warm=0 lastCrash=3000000043 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+recovered 1 device(s) at 4000000172 cold
+node A state=up crashes=1 boots=1 cold=1 warm=0 lastCrash=3000000043 lastBoot=4000000172 downNs=1000000129 crashDropFrames=0 crashDropBytes=0
+udp-sink B enabled=on port=5000 packets=3 bytes=192
+fault crash at=6000000172 target=B action=crash mode=warm recover=3s
+node A state=up crashes=1 boots=1 cold=1 warm=0 lastCrash=3000000043 lastBoot=4000000172 downNs=1000000129 crashDropFrames=0 crashDropBytes=0
+node B state=up crashes=1 boots=1 cold=0 warm=1 lastCrash=6000000172 lastBoot=9000000172 downNs=3000000000 crashDropFrames=0 crashDropBytes=0

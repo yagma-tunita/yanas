@@ -116,4 +116,6 @@ uint64_t ParseBgpRouteTarget(const std::string &s);
 Mac MakeMac(std::uint32_t id);
 void GenerateTree(Topology &topo, unsigned depth, unsigned fanout);
 std::pair<std::string, std::size_t> ParsePortRef(Topology &topo, const std::string &s);
+std::vector<Device *> ResolveDeviceTargets(Topology &topo,
+                                           const std::vector<std::string> &tokens);
 void ParseIpPrefix(const std::string &s, Ipv4 &ip, uint8_t &prefix);

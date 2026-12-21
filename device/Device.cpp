@@ -40,6 +40,73 @@ void Device::AddPort(Port *p)
     portList.push_back(p);
 }
 
+bool Device::Crash(uint64_t now)
+{
+    if(lifecycle.crashed)
+        return false;
+    lifecycle.crashed = true;
+    ++lifecycle.crashes;
+    lifecycle.lastCrashAt = now;
+    lldpNeighbors.clear();
+    OnCrash(now);
+    for(Port *p : portList)
+    {
+        if(!p)
+            continue;
+        p->ipFragments.clear();
+        p->ip6Fragments.clear();
+        for(Port::PortQueue &q : p->queue.list)
+        {
+            const uint64_t bytes = q.bytes;
+            lifecycle.crashDroppedFrames += q.frames.size();
+            lifecycle.crashDroppedBytes += bytes;
+            q.frames.clear();
+            q.bytes = 0;
+            if(bytes)
+                ReleaseBuffer(bytes);
+        }
+        p->queue.drainPending = false;
+        for(std::size_t i = 0; i < 8; ++i)
+        {
+            p->pfc.pausedUntil[i] = 0;
+            p->pfc.xoffActive[i] = false;
+        }
+        p->SetDeviceDown(true);
+    }
+    return true;
+}
+
+bool Device::Boot(bool cold, uint64_t now)
+{
+    if(!lifecycle.crashed)
+        return false;
+    if(now > lifecycle.lastCrashAt)
+        lifecycle.downTicks += now - lifecycle.lastCrashAt;
+    lifecycle.crashed = false;
+    lifecycle.lastBootAt = now;
+    ++lifecycle.boots;
+    if(cold)
+        ++lifecycle.coldBoots;
+    else
+        ++lifecycle.warmBoots;
+    for(Port *p : portList)
+        if(p)
+            p->SetDeviceDown(false);
+    if(cold)
+        OnColdBoot(now);
+    else
+        OnWarmBoot(now);
+    return true;
+}
+
+uint64_t Device::Downtime(uint64_t now) const
+{
+    uint64_t down = lifecycle.downTicks;
+    if(lifecycle.crashed && now > lifecycle.lastCrashAt)
+        down += now - lifecycle.lastCrashAt;
+    return down;
+}
+
 void Device::SetClock(Clock *c)
 {
     clock = c;

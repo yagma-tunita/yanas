@@ -1338,6 +1338,11 @@ std::string StateDigest(Topology &topo, Engine &engine)
         uint64_t pfcReceived = 0;
         uint64_t udpSinkPackets = 0;
         uint64_t udpSinkBytes = 0;
+        uint64_t nodeCrashes = 0;
+        uint64_t nodeBoots = 0;
+        uint64_t nodeDownTicks = 0;
+        uint64_t crashDroppedFrames = 0;
+        uint64_t crashDroppedBytes = 0;
     };
 
     ExperimentMetrics CollectExperimentMetrics(Topology &topo, Engine &engine)
@@ -1349,6 +1354,11 @@ std::string StateDigest(Topology &topo, Engine &engine)
         for (const auto &kv : topo.devices)
         {
             const Device *d = kv.second.get();
+            m.nodeCrashes += d->lifecycle.crashes;
+            m.nodeBoots += d->lifecycle.boots;
+            m.nodeDownTicks += d->Downtime(m.time);
+            m.crashDroppedFrames += d->lifecycle.crashDroppedFrames;
+            m.crashDroppedBytes += d->lifecycle.crashDroppedBytes;
             const EndDevice *ed = dynamic_cast<const EndDevice *>(d);
             if (ed)
             {
@@ -1404,7 +1414,9 @@ std::string StateDigest(Topology &topo, Engine &engine)
                          "link_frames,link_bytes,link_drops,link_busy_ns,throughput_bps,"
                          "queue_depth_packets,queue_bytes,queue_drops,red_drops,ecn_marks,"
                          "queue_served,avg_queue_delay_ns,max_queue_delay_ns,"
-                         "pfc_sent,pfc_received,udp_sink_packets,udp_sink_bytes\n";
+                         "pfc_sent,pfc_received,udp_sink_packets,udp_sink_bytes,"
+                         "node_crashes,node_boots,node_down_ns,crash_dropped_frames,"
+                         "crash_dropped_bytes\n";
             std::cout << m.time << "," << m.devices << "," << m.links << ","
                       << m.rxFrames << "," << m.txFrames << "," << m.portDrops << ","
                       << m.linkFrames << "," << m.linkBytes << "," << m.linkDrops << ","
@@ -1413,7 +1425,10 @@ std::string StateDigest(Topology &topo, Engine &engine)
                       << m.redDrops << "," << m.ecnMarks << "," << m.queueServed << ","
                       << avgDelay << "," << m.queueDelayMax << ","
                       << m.pfcSent << "," << m.pfcReceived << ","
-                      << m.udpSinkPackets << "," << m.udpSinkBytes << "\n";
+                      << m.udpSinkPackets << "," << m.udpSinkBytes << ","
+                      << m.nodeCrashes << "," << m.nodeBoots << ","
+                      << m.nodeDownTicks << "," << m.crashDroppedFrames << ","
+                      << m.crashDroppedBytes << "\n";
             return;
         }
         std::cout << "{\"time\":" << m.time
@@ -1438,7 +1453,12 @@ std::string StateDigest(Topology &topo, Engine &engine)
                   << ",\"pfcSent\":" << m.pfcSent
                   << ",\"pfcReceived\":" << m.pfcReceived
                   << ",\"udpSinkPackets\":" << m.udpSinkPackets
-                  << ",\"udpSinkBytes\":" << m.udpSinkBytes << "}\n";
+                  << ",\"udpSinkBytes\":" << m.udpSinkBytes
+                  << ",\"nodeCrashes\":" << m.nodeCrashes
+                  << ",\"nodeBoots\":" << m.nodeBoots
+                  << ",\"nodeDownNs\":" << m.nodeDownTicks
+                  << ",\"crashDroppedFrames\":" << m.crashDroppedFrames
+                  << ",\"crashDroppedBytes\":" << m.crashDroppedBytes << "}\n";
     }
 
     void PrintReport(CommandContext &ctx)

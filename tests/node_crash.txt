@@ -1,0 +1,22 @@
+add device A end
+add device B end
+add port A aa:bb:cc:00:72:01 10.72.0.1/24
+add port B aa:bb:cc:00:72:02 10.72.0.2/24
+connect A:0 B:0
+ping A 10.72.0.2
+run 2
+udp-sink B on 5000
+udp-flow A 10.72.0.2 5000 6 64 1
+run 2
+node status A B
+node crash A
+node status A
+run 2
+node recover A cold
+node status A
+run 6
+udp-sink-status B
+fault crash at 2s B recover 3s warm
+fault list
+run 6
+node status A B

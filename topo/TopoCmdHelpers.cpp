@@ -5,6 +5,8 @@
 #include "../core/SnmpMessage.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
+#include <set>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -198,6 +200,158 @@ void GenerateTree(Topology &topo, unsigned depth, unsigned fanout)
 
     std::cout << "generated tree: " << swCount << " switches, "
               << hostCount << " hosts\n";
+}
+
+
+namespace
+{
+    uint64_t StableHash(const std::string &s)
+    {
+        uint64_t h = 1469598103934665603ull;
+        for(unsigned char c : s)
+        {
+            h ^= c;
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+
+    bool GlobMatchRec(const char *pat, const char *str)
+    {
+        if(*pat == '\0')
+            return *str == '\0';
+        if(*pat == '*')
+        {
+            while(*pat == '*')
+                ++pat;
+            if(*pat == '\0')
+                return true;
+            for(const char *s = str; ; ++s)
+            {
+                if(GlobMatchRec(pat, s))
+                    return true;
+                if(*s == '\0')
+                    break;
+            }
+            return false;
+        }
+        if(*str == '\0')
+            return false;
+        if(*pat == '?' || *pat == *str)
+            return GlobMatchRec(pat + 1, str + 1);
+        return false;
+    }
+}
+
+std::vector<Device *> ResolveDeviceTargets(Topology &topo,
+                                           const std::vector<std::string> &tokens)
+{
+    uint64_t seed = 0;
+    std::vector<std::string> selectors;
+    for(const std::string &tok : tokens)
+    {
+        if(tok.rfind("seed:", 0) == 0)
+        {
+            if(tok.size() == 5)
+                throw std::invalid_argument("seed:<value> cannot be empty");
+            seed = StableHash(tok.substr(5));
+            continue;
+        }
+        selectors.push_back(tok);
+    }
+    if(selectors.empty())
+        throw std::invalid_argument("no target devices selected");
+
+    auto addExpanded = [&](const std::string &base, std::set<std::string> &out,
+                           std::vector<std::string> &ordered) {
+        if(base == "all" || base == "*")
+        {
+            for(const auto &kv : topo.devices)
+            {
+                out.insert(kv.first);
+                ordered.push_back(kv.first);
+            }
+            return;
+        }
+        if(base.rfind("@", 0) == 0 || base.rfind("group:", 0) == 0)
+        {
+            std::string gname = base[0] == '@' ? base.substr(1) : base.substr(6);
+            auto it = topo.groups.find(gname);
+            if(it == topo.groups.end())
+                throw std::invalid_argument("unknown group '" + gname + "'");
+            for(const std::string &name : it->second)
+            {
+                if(!topo.FindDevice(name))
+                    continue;
+                out.insert(name);
+                ordered.push_back(name);
+            }
+            return;
+        }
+        if(base.find('*') != std::string::npos || base.find('?') != std::string::npos)
+        {
+            for(const auto &kv : topo.devices)
+                if(GlobMatchRec(base.c_str(), kv.first.c_str()))
+                {
+                    out.insert(kv.first);
+                    ordered.push_back(kv.first);
+                }
+            return;
+        }
+        if(!topo.FindDevice(base))
+            throw std::invalid_argument("unknown device '" + base + "'");
+        out.insert(base);
+        ordered.push_back(base);
+    };
+
+    std::set<std::string> selected;
+    for(const std::string &sel : selectors)
+    {
+        std::string base = sel;
+        int pct = 100;
+        std::size_t pctPos = sel.rfind('%');
+        if(pctPos != std::string::npos)
+        {
+            std::string tail = sel.substr(pctPos + 1);
+            if(tail.empty())
+                throw std::invalid_argument("target percent must be 0..100");
+            for(char c : tail)
+                if(c < '0' || c > '9')
+                    throw std::invalid_argument("target percent must be 0..100");
+            unsigned long p = std::stoul(tail);
+            if(p > 100)
+                throw std::invalid_argument("target percent must be 0..100");
+            pct = int(p);
+            base = sel.substr(0, pctPos);
+            if(base.empty())
+                throw std::invalid_argument("missing target before '%'");
+        }
+        std::set<std::string> candSet;
+        std::vector<std::string> candOrder;
+        addExpanded(base, candSet, candOrder);
+        if(pct >= 100)
+        {
+            for(const std::string &n : candSet)
+                selected.insert(n);
+        }
+        else if(pct > 0)
+        {
+            std::vector<std::pair<uint64_t, std::string>> ranked;
+            for(const std::string &n : candSet)
+                ranked.push_back({ StableHash(std::to_string(seed) + ":" + n), n });
+            std::sort(ranked.begin(), ranked.end());
+            std::size_t take = (ranked.size() * std::size_t(pct) + 99) / 100;
+            for(std::size_t i = 0; i < take; ++i)
+                selected.insert(ranked[i].second);
+        }
+    }
+    if(selected.empty())
+        throw std::invalid_argument("no target devices selected");
+    std::vector<Device *> out;
+    for(const auto &kv : topo.devices)
+        if(selected.count(kv.first))
+            out.push_back(kv.second.get());
+    return out;
 }
 
 std::pair<std::string, std::size_t> ParsePortRef(Topology &topo, const std::string &s)

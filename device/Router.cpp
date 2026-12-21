@@ -962,6 +962,42 @@ void Router::HandleRip(Port *ingress, const IpPacket &pkt, const UdpDatagram &dg
         ScheduleRipTrigger();
 }
 
+void Router::OnColdBoot(uint64_t now)
+{
+    arp.cache.clear();
+    pending.clear();
+    pending6.clear();
+    natTable.clear();
+    dhcp6RelayPending.clear();
+    const bool rip = ripEnabled;
+    const bool ospf = ospfEnabled;
+    const bool ospf6 = ospf6Enabled;
+    const bool bgp = bgpEnabled;
+    SetRip(false);
+    SetOspf(false);
+    SetOspf6(false);
+    BgpStop();
+    bgpPaths.clear();
+    bgpRib.clear();
+    routeTable.erase(std::remove_if(routeTable.begin(), routeTable.end(),
+        [](const Route &r) { return r.ospf || r.bgp || r.external; }),
+        routeTable.end());
+    route6.erase(std::remove_if(route6.begin(), route6.end(),
+        [](const Ipv6Route &r) { return r.ospf6 || r.bgp6; }),
+        route6.end());
+    RebuildConnected();
+    MarkRoutesDirty();
+    if(rip)
+        SetRip(true);
+    if(ospf)
+        SetOspf(true);
+    if(ospf6)
+        SetOspf6(true);
+    if(bgp)
+        BgpStart();
+    (void)now;
+}
+
 void Router::OnFrame(Port *port, const FramePtr &frame)
 {
     if(!port) return;

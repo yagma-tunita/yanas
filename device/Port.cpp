@@ -668,6 +668,8 @@ void Port::DrainQueue()
     queue.drainPending = false;
     if(!link)
         return;
+    if(owner && owner->IsCrashed())
+        return;
     while(true)
     {
         int picked = PickQueue();

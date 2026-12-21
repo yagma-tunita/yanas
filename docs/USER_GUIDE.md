@@ -642,8 +642,13 @@ Reference of the new commands:
 | `switch-speedup <switch> <ratio>` | fabric capacity as a multiple of line rate (0 = non-blocking) |
 | `switch-buffer <switch> <bytes>` | shared byte pool for every queue on the switch (0 = off); exhaustion drops as `qos` |
 | `set-nic <device> rate <bps\|10g\|25g\|100g\|400g>` | host NIC cap |
-| `set-port <dev:idx> down\|up` | hard port failure |
-| `set-device <name> down\|up` | hard device failure |
+| `set-port <dev:idx> down\|up` | hard port failure (link/availability only) |
+| `set-device <name> down\|up` | device link/availability failure (not a crash) |
+| `node crash <targets...>` | immediate node crash: stops local traffic, clears queued frames and counts lifecycle statistics |
+| `node recover\|boot <targets...> [cold\|warm]` | recover crashed nodes; `cold` resets dynamic/runtime state, `warm` keeps it and restores ports |
+| `node status [targets...]` | crash/boot counters, last crash/boot time, downtime and crash-dropped frames/bytes |
+| `fault crash at <time> <targets...> [recover <duration>] [cold\|warm]` | scheduled single or batch crash |
+| `fault crash every <period> <targets...> [recover <duration>] [cold\|warm] [count <n>]` | repeating batch crash (count omitted = until `fault clear`) |
 | `set-port <dev:idx> mtbf <s> [mttr <s>]` | random failure process on one port (fixed seed) |
 | `set-device <name> mtbf <s> [mttr <s>]` | random failure process that takes the whole device down |
 | `fault at <time> <dev:idx\|device> down\|up`, `fault list`, `fault clear` | scheduled faults |
@@ -654,6 +659,26 @@ Reference of the new commands:
 | `pfc <dev:idx> xoff <bytes>` / `xon <bytes>` | queue thresholds that send XOFF / XON |
 | `pfc <dev:idx> pause <duration>` | advertised pause time (quanta = duration x rate / 512) |
 | `pfc <dev:idx> status` | `enabled/xoff/xon/pause/sent/received` |
+
+
+### Node crash and hot recovery (0.2.2)
+
+`node crash` is a node lifecycle event, distinct from `set-device down` and
+`set-link down`: a crashed node stops sending/receiving, its queued egress
+frames are discarded and accounted as `crashDropFrames`/`crashDropBytes`, and
+dynamic runtime state is reset on a **cold** recovery. A **warm** recovery
+keeps runtime state and reschedules active UDP flows; frames attempted while the
+node is down are not accepted. Cold recovery resets ARP/ND caches, pending
+pings, UDP flows, TCP connection state, DNS cache, router protocol sessions and
+dynamic routes; static addressing/configuration is retained. Link/port
+availability commands remain available for failure tests that should not reset
+node state.
+
+Targets are resolved deterministically and may be a device name, a group
+(`@group` or `group:<name>`), a wildcard (`H*`), `all`/`*`, or a `%` sample
+(`all%50`, `@edge%50`); `seed:<value>` makes sampling reproducible. All crash
+targets at the same timestamp are processed in stable device-name order and the
+same command order as the script.
 
 RED/WRED draws use a per-queue seed derived from the port MAC and queue index,
 so identical scenes always produce identical drops. `queue-status` reports

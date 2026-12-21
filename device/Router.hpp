@@ -896,6 +896,7 @@ struct Router : Device
     void AddPort(Port* p) override;
     void SetClock(Clock *c) override;
     void OnFrame(Port *port, const FramePtr &frame) override;
+    void OnColdBoot(uint64_t now) override;
     void HandleIpv6(Port *port, const FramePtr &frame);
     void ForwardIpv6(Port *ingress, const FramePtr &frame, Ipv6Packet pkt);
     void SendNs6(Port *egress, const Ipv6 &target);

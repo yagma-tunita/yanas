@@ -426,6 +426,172 @@ namespace
     }
     }
 
+    void CmdFaultCrash([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
+    {
+        if(!topo.engine)
+            throw std::invalid_argument("fault injection needs an engine");
+        if(t.size() < 5 || (t[2] != "at" && t[2] != "every"))
+            throw std::invalid_argument(
+                "fault crash at <time> <targets...> [recover <duration>] [cold|warm] | "
+                "fault crash every <period> <targets...> [recover <duration>] [cold|warm] [count <n>]");
+        uint64_t timing = 0;
+        if(!ParseSecondsOrSuffixed(t[3], timing))
+            throw std::invalid_argument("fault crash: bad time/period");
+        if(t[2] == "every" && timing == 0)
+            throw std::invalid_argument("fault crash every period must be > 0");
+
+        std::vector<std::string> targetTokens;
+        uint64_t recoverAfter = 0;
+        std::string mode = "cold";
+        uint64_t count = 0;
+        for(std::size_t i = 4; i < t.size(); ++i)
+        {
+            if(t[i] == "recover")
+            {
+                if(i + 1 >= t.size() || !ParseSecondsOrSuffixed(t[i + 1], recoverAfter) || recoverAfter == 0)
+                    throw std::invalid_argument("fault crash recover needs a positive duration");
+                ++i;
+            }
+            else if(t[i] == "cold" || t[i] == "warm")
+                mode = t[i];
+            else if(t[i] == "count")
+            {
+                if(i + 1 >= t.size() || t[2] != "every")
+                    throw std::invalid_argument("fault crash count is only valid with every");
+                count = std::stoull(t[i + 1]);
+                if(count == 0)
+                    throw std::invalid_argument("fault crash count must be >= 1");
+                ++i;
+            }
+            else
+                targetTokens.push_back(t[i]);
+        }
+        std::vector<Device *> targets = ResolveDeviceTargets(topo, targetTokens);
+        Engine *eng = topo.engine;
+        auto cancel = std::make_shared<FaultCancel>();
+        bool cold = mode != "warm";
+        std::function<void()> crashFn = [targets, recoverAfter, cold, cancel, eng]() {
+            uint64_t now = eng->Now();
+            for(Device *d : targets)
+                d->Crash(now);
+            if(recoverAfter > 0)
+            {
+                std::vector<Device *> rec = targets;
+                eng->ScheduleAfter(recoverAfter,
+                    std::make_unique<FaultOnceEvent>(
+                        [rec, cold, eng]() {
+                            uint64_t t = eng->Now();
+                            for(Device *d : rec)
+                                if(d->IsCrashed())
+                                    d->Boot(cold, t);
+                        }, cancel));
+            }
+        };
+        Topology::FaultSpec spec;
+        spec.kind = t[2];
+        spec.action = "crash";
+        spec.mode = mode;
+        spec.recoverAfter = recoverAfter;
+        spec.count = count;
+        {
+            std::string target;
+            for(const std::string &s : targetTokens)
+            {
+                if(!target.empty()) target += " ";
+                target += s;
+            }
+            spec.target = target;
+        }
+        spec.cancel = cancel;
+        uint64_t now = eng->Now();
+        if(t[2] == "at")
+        {
+            spec.at = now + timing;
+            eng->ScheduleAt(spec.at,
+                std::make_unique<FaultOnceEvent>(crashFn, cancel));
+        }
+        else
+        {
+            spec.at = now;
+            spec.period = timing;
+            eng->ScheduleAfter(timing,
+                std::make_unique<FaultRepeatEvent>(crashFn, cancel, timing, count));
+        }
+        topo.faults.push_back(spec);
+    }
+
+    void CmdNode([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
+    {
+        if(t.size() < 2)
+            throw std::invalid_argument(
+                "node crash <targets...> | node recover|boot <targets...> [cold|warm] | node status [targets...]");
+        const std::string &sub = t[1];
+        if(sub == "status" || sub == "list")
+        {
+            std::vector<std::string> targetTokens(t.begin() + 2, t.end());
+            std::vector<Device *> targets;
+            if(targetTokens.empty())
+            {
+                for(const auto &kv : topo.devices)
+                    targets.push_back(kv.second.get());
+            }
+            else
+                targets = ResolveDeviceTargets(topo, targetTokens);
+            uint64_t now = topo.engine ? topo.engine->Now() : 0;
+            for(Device *d : targets)
+            {
+                std::string name;
+                for(const auto &kv : topo.devices)
+                    if(kv.second.get() == d) { name = kv.first; break; }
+                std::cout << "node " << name
+                          << " state=" << (d->IsCrashed() ? "crashed" : "up")
+                          << " crashes=" << d->lifecycle.crashes
+                          << " boots=" << d->lifecycle.boots
+                          << " cold=" << d->lifecycle.coldBoots
+                          << " warm=" << d->lifecycle.warmBoots
+                          << " lastCrash=" << d->lifecycle.lastCrashAt
+                          << " lastBoot=" << d->lifecycle.lastBootAt
+                          << " downNs=" << d->Downtime(now)
+                          << " crashDropFrames=" << d->lifecycle.crashDroppedFrames
+                          << " crashDropBytes=" << d->lifecycle.crashDroppedBytes << "\n";
+            }
+            return;
+        }
+        if(sub != "crash" && sub != "recover" && sub != "boot")
+            throw std::invalid_argument(
+                "node crash <targets...> | node recover|boot <targets...> [cold|warm] | node status [targets...]");
+        if(!topo.engine)
+            throw std::invalid_argument("node control needs an engine");
+        if(sub == "crash" && t.size() < 3)
+            throw std::invalid_argument("node crash <targets...>");
+        if(sub != "crash" && t.size() < 3)
+            throw std::invalid_argument("node recover|boot <targets...> [cold|warm]");
+        std::vector<std::string> targetTokens(t.begin() + 2, t.end());
+        bool cold = true;
+        if(sub != "crash" && !targetTokens.empty() &&
+           (targetTokens.back() == "cold" || targetTokens.back() == "warm"))
+        {
+            cold = targetTokens.back() != "warm";
+            targetTokens.pop_back();
+        }
+        std::vector<Device *> targets = ResolveDeviceTargets(topo, targetTokens);
+        uint64_t now = topo.engine->Now();
+        uint64_t n = 0;
+        if(sub == "crash")
+        {
+            for(Device *d : targets)
+                if(d->Crash(now)) ++n;
+            std::cout << "crashed " << n << " device(s) at " << now << "\n";
+        }
+        else
+        {
+            for(Device *d : targets)
+                if(d->Boot(cold, now)) ++n;
+            std::cout << "recovered " << n << " device(s) at " << now
+                      << (cold ? " cold" : " warm") << "\n";
+        }
+    }
+
     void CmdFault([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
     {
     if (t.size() == 2 && t[1] == "list")
@@ -437,6 +603,21 @@ namespace
         }
         for (const Topology::FaultSpec &f : topo.faults)
         {
+            if (f.action == "crash")
+            {
+                if (f.kind == "every")
+                    std::cout << "fault crash every at=" << f.at;
+                else
+                    std::cout << "fault crash at=" << f.at;
+                std::cout << " target=" << f.target << " action=crash mode=" << f.mode;
+                if (f.recoverAfter)
+                    std::cout << " recover=" << FormatDuration(f.recoverAfter);
+                if (f.kind == "every")
+                    std::cout << " period=" << FormatDuration(f.period)
+                              << " count=" << f.count;
+                std::cout << "\n";
+                continue;
+            }
             if (f.kind == "at")
             {
                 std::cout << "fault at=" << f.at << " target=" << f.target
@@ -456,6 +637,11 @@ namespace
             if (f.cancel)
                 f.cancel->cancelled = true;
         topo.faults.clear();
+        return;
+    }
+    if (t.size() >= 4 && t[1] == "crash")
+    {
+        CmdFaultCrash(topo, t);
         return;
     }
     if (!topo.engine)
@@ -774,6 +960,7 @@ void RegisterTopoHardwareCommands(std::vector<TopoCmdEntry> &out)
     out.push_back(TopoCmdEntry{ "set-port", &CmdSetPort });
     out.push_back(TopoCmdEntry{ "set-device", &CmdSetDevice });
     out.push_back(TopoCmdEntry{ "fault", &CmdFault });
+    out.push_back(TopoCmdEntry{ "node", &CmdNode });
     out.push_back(TopoCmdEntry{ "fault-stats", &CmdFaultStats });
     out.push_back(TopoCmdEntry{ "switch-delay", &CmdSwitchDelay });
     out.push_back(TopoCmdEntry{ "switch-buffer", &CmdSwitchBuffer });

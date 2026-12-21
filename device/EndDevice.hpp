@@ -422,6 +422,8 @@ struct EndDevice : Device
     bool traceActive6 = false;
 
     void OnFrame(Port *port, const FramePtr &frame) override;
+    void OnColdBoot(uint64_t now) override;
+    void OnWarmBoot(uint64_t now) override;
     bool FragmentIpv6AtEgress() const override { return true; }
     bool ReassembleIpv6() const override { return true; }
     uint64_t EgressRateLimit() const override { return nicRateBps; }
