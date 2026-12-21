@@ -626,12 +626,12 @@ end
     {
         auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
         const char *name = luaL_checkstring(L, 1);
-        Device *d = ctx->cmd->topo->FindDevice(name);
-        if(!d)
+        if(ctx->cmd->topo->devices.find(name) == ctx->cmd->topo->devices.end())
         {
             lua_pushnil(L);
             return 1;
         }
+        Device *d = ctx->cmd->topo->FindDevice(name);
         PushDeviceTable(L, ctx, name);
         lua_newtable(L);
         for(std::size_t i = 0; i < d->portList.size(); ++i)
@@ -794,7 +794,7 @@ end
     {
         auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
         const char *name = luaL_checkstring(L, 1);
-        if(!ctx->cmd->topo->FindDevice(name))
+        if(ctx->cmd->topo->devices.find(name) == ctx->cmd->topo->devices.end())
         {
             lua_pushnil(L);
             return 1;
@@ -876,7 +876,7 @@ end
         auto &members = ctx->cmd->topo->groups[gname];
         for(const std::string &dev : devices)
         {
-            if(!ctx->cmd->topo->FindDevice(dev))
+            if(ctx->cmd->topo->devices.find(dev) == ctx->cmd->topo->devices.end())
                 return luaL_error(L, "unknown device '%s'", dev.c_str());
             if(std::find(members.begin(), members.end(), dev) == members.end())
                 members.push_back(dev);

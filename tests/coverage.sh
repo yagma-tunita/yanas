@@ -45,7 +45,56 @@ echo "coverage: unit"
 "$EXE" --jobs 0 >/dev/null 2>&1 || true
 "$EXE" --check --strict tests/auto_ping.txt >/dev/null 2>&1 || true
 "$EXE" --report --digest tests/auto_ping.txt >/dev/null 2>&1 || true
-printf 'quit\n' | "$EXE" -i tests/auto_ping.txt >/dev/null 2>&1 || true
+printf 'node status\nquit\n' | timeout 5 "$EXE" --monitor on -i tests/auto_ping.txt >/dev/null 2>&1 || true
+cat > /tmp/yn_cov_monitor_scene.txt <<'EOF'
+add device A end
+add device B end
+add port A aa:bb:cc:00:91:01 10.91.0.1/24
+add port B aa:bb:cc:00:91:02 10.91.0.2/24
+port name A:0 uplink
+port name B:0 uplink
+connect A:0 B:0 0
+port queue A:0 on 4096 16 mgmt red ecn 100
+port queue A:0 prio 1 on 4096 16
+udp-flow A 10.91.0.2 5000 2 64 1
+fault crash at 2s @all recover 1s cold
+group edge add A B
+EOF
+printf 'node status\nquit\n' | timeout 5 "$EXE" --monitor on -i /tmp/yn_cov_monitor_scene.txt >/dev/null 2>&1 || true
+rm -f /tmp/yn_cov_monitor_scene.txt /tmp/yanas-monitor-*
+cat > /tmp/yn_cov_monitor.snap <<'EOF'
+V|1
+T|1000
+D|A|end|up|0|0|0|0|0|0|0|1|1|0
+P|A|0|uplink|up|up|1|1|0|10000000000|1|100|0|50|0|0|0|0|0|0|0|B:0
+Q|A|0|0|2|128|1|0|0|5|100|200
+F|A|1|1|1|2|10.0.0.2|5000|64|1000000000
+X|at|crash|1000|A|cold|0|0|0
+M|throughputBps|10
+M|rxFrames|1
+E|
+EOF
+rm -f /tmp/yn_cov_monitor.snap.stop
+( sleep 1; touch /tmp/yn_cov_monitor.snap.stop ) &
+timeout 3 "$EXE" --monitor attach /tmp/yn_cov_monitor.snap >/dev/null 2>&1 || true
+rm -f /tmp/yn_cov_monitor.snap /tmp/yn_cov_monitor.snap.stop /tmp/yanas-monitor-*
+{
+  echo "V|1"; echo "T|2000"
+  for i in $(seq 1 16); do echo "D|D$i|end|up|0|0|0|0|0|0|0|1|1|0"; done
+  for i in $(seq 1 16); do echo "P|D$i|0|-|up|up|1|1|0|10000000000|1|100|0|50|0|0|0|0|0|0|0|-"; done
+  for i in $(seq 1 16); do echo "Q|D$i|0|0|1|64|0|0|0|1|10|10"; done
+  for i in $(seq 1 16); do echo "F|D$i|1|1|1|2|10.0.0.2|5000|64|1000000000"; done
+  for i in $(seq 1 12); do echo "X|at|crash|1000|D$i|cold|0|0|0"; done
+  echo "E|"
+} > /tmp/yn_cov_monitor_big.snap
+rm -f /tmp/yn_cov_monitor_big.snap.stop
+( sleep 1; touch /tmp/yn_cov_monitor_big.snap.stop ) &
+timeout 3 "$EXE" --monitor attach /tmp/yn_cov_monitor_big.snap >/dev/null 2>&1 || true
+printf 'V|1\nT|0\nD|A|end|up|0|0|0|0|0|0|0|0|0|0\nE|\n' > /tmp/yn_cov_monitor_empty.snap
+rm -f /tmp/yn_cov_monitor_empty.snap.stop
+( sleep 1; touch /tmp/yn_cov_monitor_empty.snap.stop ) &
+timeout 3 "$EXE" --monitor attach /tmp/yn_cov_monitor_empty.snap >/dev/null 2>&1 || true
+rm -f /tmp/yn_cov_monitor_big.snap /tmp/yn_cov_monitor_big.snap.stop /tmp/yn_cov_monitor_empty.snap /tmp/yn_cov_monitor_empty.snap.stop /tmp/yanas-monitor-*
 "$EXE" --no-lua tests/lua_ping.lua >/dev/null 2>&1 || true
 "$EXE" --quiet --keep-going tests/auto_ping.txt >/dev/null 2>&1 || true
 for tmpl in basic ospf6 multicast; do
@@ -57,7 +106,7 @@ done
 
 mkdir -p "$COV"
 if g++ -std=c++17 -O0 -g --coverage -iquote . \
-        tests/unit/unit_tests.cpp \
+        tests/unit/*.cpp \
         "$COV"/obj/core/*.o "$COV"/obj/device/*.o "$COV"/obj/device/end/*.o "$COV"/obj/device/router/*.o "$COV"/obj/link/*.o \
         "$COV"/obj/engine/*.o "$COV"/obj/topo/*.o "$COV"/obj/netstack/*.o "$COV"/obj/app/LineEditor.o \
         -o "$COV"/cov_unit --coverage -lm >/tmp/yn_cov_unit.log 2>&1; then

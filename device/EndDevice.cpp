@@ -1085,7 +1085,7 @@ uint64_t EndDevice::StartUdpFlow(Ipv4 dst, uint16_t port, uint32_t count,
     flow.interval = interval;
     flow.active = count > 0 && scheduler != nullptr;
     const uint64_t id = flow.id;
-    udpFlows.push_back(std::move(flow));
+    udpFlows.push_back(flow);
     if(udpFlows.back().active)
         scheduler->ScheduleAfter(0,
             std::make_unique<UdpFlowEvent>(this, id, udpFlowGen));
