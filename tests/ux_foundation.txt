@@ -1,0 +1,17 @@
+add device A end
+add device B end
+add port A aa:bb:cc:00:70:01 10.70.0.1/24
+add port B aa:bb:cc:00:70:02 10.70.0.2/24
+port name A:0 uplink
+port name B:0 uplink
+connect A:uplink B:uplink
+set link A:uplink rate 10g
+describe A:uplink
+ports A
+show device A
+show port A:uplink
+group edge add A B
+group edge list
+group list
+show groups
+validate

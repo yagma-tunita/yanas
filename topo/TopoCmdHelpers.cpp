@@ -200,14 +200,25 @@ void GenerateTree(Topology &topo, unsigned depth, unsigned fanout)
               << hostCount << " hosts\n";
 }
 
-std::pair<std::string, std::size_t> ParsePortRef(const std::string &s)
+std::pair<std::string, std::size_t> ParsePortRef(Topology &topo, const std::string &s)
 {
     auto pos = s.find(':');
-    if (pos == std::string::npos)
-        throw std::invalid_argument("expected <device>:<index>, got '" + s + "'");
-    std::string name = s.substr(0, pos);
-    std::size_t idx = std::stoul(s.substr(pos + 1));
-    return { name, idx };
+    if (pos == std::string::npos || pos + 1 >= s.size())
+        throw std::invalid_argument("expected <device>:<index|name>, got '" + s + "'");
+    std::string dev = s.substr(0, pos);
+    std::string rhs = s.substr(pos + 1);
+    bool numeric = true;
+    for(char c : rhs)
+        if(c < '0' || c > '9') { numeric = false; break; }
+    if(numeric)
+        return { dev, std::stoul(rhs) };
+    Device *d = topo.FindDevice(dev);
+    if(!d)
+        throw std::invalid_argument("unknown device '" + dev + "'");
+    for(std::size_t i = 0; i < d->portList.size(); ++i)
+        if(d->portList[i]->name == rhs)
+            return { dev, i };
+    throw std::invalid_argument("unknown port name '" + rhs + "' on '" + dev + "'");
 }
 
 void ParseIpPrefix(const std::string &s, Ipv4 &ip, uint8_t &prefix)

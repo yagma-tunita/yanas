@@ -52,6 +52,7 @@ struct Topology
     std::vector<std::unique_ptr<Port>> ports;
     std::vector<std::unique_ptr<Link>> links;
     std::vector<FaultSpec> faults;
+    std::map<std::string, std::vector<std::string>> groups;
 
     Topology();
     ~Topology();

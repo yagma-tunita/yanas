@@ -40,7 +40,7 @@ namespace
     {
     if (t.size() < 3)
         throw std::invalid_argument("port-queue <dev:idx> on <bytes> [packets] [mgmt tail-drop|red|wred] [ecn <bytes>] [ecn-mode threshold|red-prob] | prio <q> on ... | red <q> <min> <max> <max-p> | wred <q> <dscp> <min> <max> <max-p> | off");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p)
         throw std::invalid_argument("unknown port");
@@ -172,7 +172,7 @@ namespace
     {
     if (t.size() < 3)
         throw std::invalid_argument("port-sched <dev:idx> sp | wrr <w0> [w1 ...]");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p)
         throw std::invalid_argument("unknown port");
@@ -205,7 +205,7 @@ namespace
     {
     if (t.size() < 3)
         throw std::invalid_argument("port-class <dev:idx> <dscp> <q> | pcp <pcp> <q> | clear");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p)
         throw std::invalid_argument("unknown port");
@@ -242,7 +242,7 @@ namespace
         Link *only = nullptr;
         if (t.size() == 2)
         {
-            auto ref = ParsePortRef(t[1]);
+            auto ref = ParsePortRef(topo, t[1]);
             Port *p = topo.FindPort(ref.first, ref.second);
             if (!p)
                 throw std::invalid_argument("unknown port");
@@ -290,7 +290,7 @@ namespace
     {
     if (t.size() != 2)
         throw std::invalid_argument("queue-status <dev:idx>");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p)
         throw std::invalid_argument("unknown port");
@@ -349,7 +349,7 @@ namespace
     {
     if (t.size() < 3)
         throw std::invalid_argument("set-port <dev:idx> down|up | mtbf <seconds> [mttr <seconds>]");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p)
         throw std::invalid_argument("unknown port");
@@ -464,7 +464,7 @@ namespace
     auto makeAction = [&topo](const std::string &target, bool down) -> std::function<void()> {
         if (target.find(':') != std::string::npos)
         {
-            auto r = ParsePortRef(target);
+            auto r = ParsePortRef(topo, target);
             Port *p = topo.FindPort(r.first, r.second);
             if (!p)
                 throw std::invalid_argument("unknown port");
@@ -519,7 +519,7 @@ namespace
     {
         if (t.size() != 5)
             throw std::invalid_argument("fault flap <dev:idx> <down> <up>");
-        auto r = ParsePortRef(t[2]);
+        auto r = ParsePortRef(topo, t[2]);
         Port *p = topo.FindPort(r.first, r.second);
         if (!p)
             throw std::invalid_argument("unknown port");
@@ -605,7 +605,7 @@ namespace
         if (t.size() < 3)
             throw std::invalid_argument(
                 "pfc <dev:idx> on|off | xoff <bytes> | xon <bytes> | pause <duration> | status");
-        auto ref = ParsePortRef(t[1]);
+        auto ref = ParsePortRef(topo, t[1]);
         Port *p = topo.FindPort(ref.first, ref.second);
         if (!p)
             throw std::invalid_argument("unknown port");
@@ -698,7 +698,7 @@ namespace
     if (t.size() < 3)
         throw std::invalid_argument("set-link <dev:idx> down|up|rate|loss|dup|jitter|mtu|clear ...");
 
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p->link)
         throw std::invalid_argument("'" + t[1] + "' has no link");

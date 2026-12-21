@@ -274,81 +274,6 @@ namespace
               << " bytes=" << e->udpSinkBytes << "\n";
     }
 
-    void CmdTrafficMatrix([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
-    {
-        if (t.size() != 5 && t.size() != 6)
-            throw std::invalid_argument("traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]");
-        std::string mode = t[1];
-        if (mode != "all" && mode != "ring" && mode != "hotspot")
-            throw std::invalid_argument("traffic-matrix mode must be all, ring or hotspot");
-        unsigned long count = std::stoul(t[2]);
-        unsigned long size = std::stoul(t[3]);
-        unsigned long interval = std::stoul(t[4]);
-        unsigned port = t.size() == 6 ? std::stoul(t[5]) : 5000;
-        if (count == 0 || count > 10000000)
-            throw std::invalid_argument("traffic-matrix count must be 1..10000000");
-        if (size > 60000)
-            throw std::invalid_argument("traffic-matrix size must be 0..60000");
-        if (interval == 0 || interval > 1000000)
-            throw std::invalid_argument("traffic-matrix interval must be 1..1000000");
-        if (port == 0 || port > 65535)
-            throw std::invalid_argument("traffic-matrix port out of range");
-
-        std::vector<std::pair<EndDevice *, Ipv4>> hosts;
-        for (const auto &kv : topo.devices)
-        {
-            EndDevice *e = dynamic_cast<EndDevice *>(kv.second.get());
-            if (!e)
-                continue;
-            for (Port *p : e->portList)
-                if (p->hasIp)
-                {
-                    hosts.push_back({ e, p->ip });
-                    break;
-                }
-        }
-        if (hosts.size() < 2)
-            throw std::invalid_argument("traffic-matrix needs at least two IPv4 hosts");
-
-        std::size_t flows = 0;
-        const uint64_t intervalNs = Seconds(interval);
-        if (mode == "ring")
-        {
-            for (std::size_t i = 0; i < hosts.size(); ++i)
-            {
-                const auto &dst = hosts[(i + 1) % hosts.size()];
-                hosts[i].first->StartUdpFlow(dst.second, uint16_t(port),
-                    uint32_t(count), uint32_t(size), intervalNs);
-                ++flows;
-            }
-        }
-        else if (mode == "hotspot")
-        {
-            for (std::size_t i = 1; i < hosts.size(); ++i)
-            {
-                hosts[i].first->StartUdpFlow(hosts[0].second, uint16_t(port),
-                    uint32_t(count), uint32_t(size), intervalNs);
-                ++flows;
-            }
-        }
-        else
-        {
-            if (hosts.size() * (hosts.size() - 1) > 4096)
-                throw std::invalid_argument("traffic-matrix all exceeds 4096 flows");
-            for (std::size_t i = 0; i < hosts.size(); ++i)
-                for (std::size_t j = 0; j < hosts.size(); ++j)
-                    if (i != j)
-                    {
-                        hosts[i].first->StartUdpFlow(hosts[j].second, uint16_t(port),
-                            uint32_t(count), uint32_t(size), intervalNs);
-                        ++flows;
-                    }
-        }
-        std::cout << "traffic-matrix " << mode
-                  << " hosts=" << hosts.size()
-                  << " flows=" << flows << "\n";
-    }
-
     void CmdUdpFlow([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
     {
     if (t.size() != 7)
@@ -906,7 +831,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("dhcp-relay port must belong to the router");
     Port *p = r->portList[ref.second];
@@ -925,7 +850,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("dhcp6-relay port must belong to the router");
     Port *p = r->portList[ref.second];
@@ -1104,7 +1029,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("qos-mark port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -1128,7 +1053,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("qos-remark port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -1153,7 +1078,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("qos-police port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -1180,7 +1105,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("qos-shape port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -1205,7 +1130,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("qos-priority port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -1766,7 +1691,6 @@ void RegisterTopoServicesCommands(std::vector<TopoCmdEntry> &out)
     out.push_back(TopoCmdEntry{ "udp-flow", &CmdUdpFlow });
     out.push_back(TopoCmdEntry{ "udp-flow-stop", &CmdUdpFlowStop });
     out.push_back(TopoCmdEntry{ "udp-flow-status", &CmdUdpFlowStatus });
-    out.push_back(TopoCmdEntry{ "traffic-matrix", &CmdTrafficMatrix });
     out.push_back(TopoCmdEntry{ "udp-echo", &CmdUdpEcho });
     out.push_back(TopoCmdEntry{ "udp-send", &CmdUdpSend });
     out.push_back(TopoCmdEntry{ "multicast-send", &CmdMulticastSend });

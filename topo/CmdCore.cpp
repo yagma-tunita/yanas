@@ -75,8 +75,8 @@ namespace
     if (t.size() != 3 && t.size() != 4)
         throw std::invalid_argument("connect <dev:idx> <dev:idx> [delay]");
 
-    auto a = ParsePortRef(t[1]);
-    auto b = ParsePortRef(t[2]);
+    auto a = ParsePortRef(topo, t[1]);
+    auto b = ParsePortRef(topo, t[2]);
     uint64_t delay = Seconds(1);
     if (t.size() == 4 && !ParseSecondsOrSuffixed(t[3], delay))
         throw std::invalid_argument("connect <dev:idx> <dev:idx> [delay]");
@@ -186,7 +186,7 @@ namespace
     {
     if (t.size() != 2)
         throw std::invalid_argument("remove-port <dev:idx>");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     topo.RemovePort(ref.first, ref.second);
     }
 
@@ -194,7 +194,7 @@ namespace
     {
     if (t.size() != 2)
         throw std::invalid_argument("disconnect <dev:idx>");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     topo.Disconnect(ref.first, ref.second);
     }
 
@@ -209,7 +209,7 @@ namespace
     {
     if (t.size() != 3)
         throw std::invalid_argument("set-ip <dev:idx> <ip>/<prefix>");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Ipv4 ip;
     uint8_t prefix = 0;
     ParseIpPrefix(t[2], ip, prefix);
@@ -220,7 +220,7 @@ namespace
     {
     if (t.size() != 3)
         throw std::invalid_argument("set-ip6 <dev:idx> <ipv6>");
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p)
         throw std::invalid_argument("'" + t[1] + "' is not a port");
@@ -280,7 +280,10 @@ namespace
     for (std::size_t i = 0; i < d->portList.size(); ++i)
     {
         Port *p = d->portList[i];
-        std::cout << "  p" << i << " mac=" << p->mac.ToString()
+        std::cout << "  p" << i;
+        if (!p->name.empty())
+            std::cout << " name=" << p->name;
+        std::cout << " mac=" << p->mac.ToString()
                   << " ip=" << (p->hasIp
                         ? p->ip.ToString() + "/" + std::to_string(p->subnet.prefix)
                         : std::string("-"))
@@ -292,6 +295,181 @@ namespace
                   << " rx=" << p->counters.rx << " tx=" << p->counters.tx
                   << " drop=" << p->counters.drop << "\n";
     }
+    }
+
+    void CmdPortName([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
+    {
+        if (t.size() != 3)
+            throw std::invalid_argument("port-name <dev:idx> <name|clear>");
+        auto ref = ParsePortRef(topo, t[1]);
+        Port *p = topo.FindPort(ref.first, ref.second);
+        if (!p)
+            throw std::invalid_argument("unknown port");
+        if (t[2] == "clear")
+        {
+            p->name.clear();
+            return;
+        }
+        const std::string &name = t[2];
+        if (name.empty() || name.size() > 64 || name == "clear")
+            throw std::invalid_argument("port-name <dev:idx> <name|clear>");
+        bool digitsOnly = true;
+        for (char c : name)
+        {
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            if (!ok)
+                throw std::invalid_argument("port name may use letters, digits, '_', '-', '.'");
+            if (c < '0' || c > '9')
+                digitsOnly = false;
+        }
+        if (digitsOnly)
+            throw std::invalid_argument("port name cannot be numeric only");
+        Device *d = topo.FindDevice(ref.first);
+        if (d)
+            for (Port *other : d->portList)
+                if (other != p && other->name == name)
+                    throw std::invalid_argument("port name '" + name + "' already used");
+        p->name = name;
+    }
+
+    void CmdGroup([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
+    {
+        if (t.size() == 1 || (t.size() == 2 && t[1] == "list"))
+        {
+            if (topo.groups.empty())
+            {
+                std::cout << "no groups\n";
+                return;
+            }
+            for (const auto &kv : topo.groups)
+            {
+                std::cout << "group " << kv.first << ":";
+                for (const std::string &d : kv.second)
+                    std::cout << " " << d;
+                std::cout << "\n";
+            }
+            return;
+        }
+        const std::string &name = t[1];
+        if (name == "list" || name.empty())
+            throw std::invalid_argument("group [list | <name> add|remove <device...> | <name> list | <name> clear]");
+        if (t.size() == 2 || (t.size() == 3 && t[2] == "list"))
+        {
+            auto it = topo.groups.find(name);
+            if (it == topo.groups.end())
+                throw std::invalid_argument("unknown group '" + name + "'");
+            std::cout << "group " << name << ":";
+            for (const std::string &d : it->second)
+                std::cout << " " << d;
+            std::cout << "\n";
+            return;
+        }
+        if (t.size() == 3 && t[2] == "clear")
+        {
+            topo.groups.erase(name);
+            return;
+        }
+        if (t.size() < 4 || (t[2] != "add" && t[2] != "remove"))
+            throw std::invalid_argument("group [list | <name> add|remove <device...> | <name> list | <name> clear]");
+        std::vector<std::string> &members = topo.groups[name];
+        if (t[2] == "add")
+        {
+            for (std::size_t i = 3; i < t.size(); ++i)
+            {
+                if (!topo.FindDevice(t[i]))
+                    throw std::invalid_argument("unknown device '" + t[i] + "'");
+                if (std::find(members.begin(), members.end(), t[i]) == members.end())
+                    members.push_back(t[i]);
+            }
+        }
+        else
+        {
+            for (std::size_t i = 3; i < t.size(); ++i)
+            {
+                if (!topo.FindDevice(t[i]))
+                    throw std::invalid_argument("unknown device '" + t[i] + "'");
+                members.erase(std::remove(members.begin(), members.end(), t[i]), members.end());
+            }
+            if (members.empty())
+                topo.groups.erase(name);
+        }
+    }
+
+    void CmdDescribe([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
+    {
+        if (t.size() != 2)
+            throw std::invalid_argument("describe <device|dev:idx>");
+        auto findPeer = [&topo](const Port *p) -> std::string {
+            if (!p || !p->link)
+                return "none";
+            Port *other = p->link->Other(const_cast<Port *>(p));
+            if (!other)
+                return "none";
+            for (const auto &kv : topo.devices)
+                for (std::size_t i = 0; i < kv.second->portList.size(); ++i)
+                    if (kv.second->portList[i] == other)
+                        return kv.first + ":" + (other->name.empty()
+                            ? std::to_string(i) : other->name);
+            return "none";
+        };
+        auto describePort = [&](const std::string &dev, std::size_t idx, Port *p) {
+            std::cout << "port " << dev << ":" << idx;
+            if (!p->name.empty())
+                std::cout << " name=" << p->name;
+            std::cout << " mac=" << p->mac.ToString()
+                      << " ip=" << (p->hasIp ? p->ip.ToString() + "/" +
+                                   std::to_string(p->subnet.prefix) : std::string("-"))
+                      << " ip6=" << (p->hasIp6 ? p->ip6.ToString() + "/" +
+                                   std::to_string(p->prefix6) : std::string("-"))
+                      << " vlan=" << p->vlan << (p->tagged ? " tagged" : "")
+                      << " state=" << PortState(p) << "\n";
+            std::cout << "  link=" << findPeer(p);
+            if (p->link)
+                std::cout << " linkState=" << (p->link->enabled ? "up" : "down")
+                          << " delay=" << p->link->delay << "ns"
+                          << " rate=" << p->link->rateBps << "bps"
+                          << " loss=" << p->link->lossPct
+                          << " dup=" << p->link->dupPct
+                          << " jitter=" << p->link->jitter << "ns"
+                          << " mtu=" << p->link->mtu
+                          << " ber=" << p->link->ber;
+            std::cout << " nicRate=" << p->nicRateBps << "\n";
+            std::cout << "  queue=" << (p->queue.enabled ? "on" : "off")
+                      << " sched=" << (p->queue.sched == 0 ? "sp" : "wrr")
+                      << " queues=" << p->queue.list.size()
+                      << " queueDrops=" << [&]() { uint64_t d = 0; for (const Port::PortQueue &q : p->queue.list) d += q.drops; return d; }()
+                      << " ecnMarks=" << [&]() { uint64_t m = 0; for (const Port::PortQueue &q : p->queue.list) m += q.ecnMarks; return m; }()
+                      << "\n";
+            std::cout << "  pfc=" << (p->pfc.enabled ? "on" : "off")
+                      << " pfcSent=" << p->pfc.sent
+                      << " pfcReceived=" << p->pfc.received
+                      << " portDown=" << (p->fault.down ? 1 : 0)
+                      << " deviceDown=" << (p->fault.deviceDown ? 1 : 0) << "\n";
+        };
+        if (t[1].find(':') != std::string::npos)
+        {
+            auto ref = ParsePortRef(topo, t[1]);
+            Port *p = topo.FindPort(ref.first, ref.second);
+            if (!p)
+                throw std::invalid_argument("unknown port");
+            describePort(ref.first, ref.second, p);
+            return;
+        }
+        Device *d = topo.FindDevice(t[1]);
+        if (!d)
+        {
+            auto ref = ParsePortRef(topo, t[1]);
+            Port *p = topo.FindPort(ref.first, ref.second);
+            if (!p)
+                throw std::invalid_argument("unknown device or port '" + t[1] + "'");
+            describePort(ref.first, ref.second, p);
+            return;
+        }
+        std::cout << "device " << t[1] << " kind=" << DeviceKind(d)
+                  << " ports=" << d->portList.size() << "\n";
+        for (std::size_t i = 0; i < d->portList.size(); ++i)
+            describePort(t[1], i, d->portList[i]);
     }
 
     void CmdRoutes([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
@@ -470,6 +648,9 @@ void RegisterTopoCoreCommands(std::vector<TopoCmdEntry> &out)
     out.push_back(TopoCmdEntry{ "set-ip6", &CmdSetIp6 });
     out.push_back(TopoCmdEntry{ "devices", &CmdDevices });
     out.push_back(TopoCmdEntry{ "ports", &CmdPorts });
+    out.push_back(TopoCmdEntry{ "port-name", &CmdPortName });
+    out.push_back(TopoCmdEntry{ "describe", &CmdDescribe });
+    out.push_back(TopoCmdEntry{ "group", &CmdGroup });
     out.push_back(TopoCmdEntry{ "routes", &CmdRoutes });
     out.push_back(TopoCmdEntry{ "routes6", &CmdRoutes6 });
     out.push_back(TopoCmdEntry{ "nd6-table", &CmdNd6Table });

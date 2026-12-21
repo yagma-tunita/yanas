@@ -13,6 +13,7 @@
 #include <random>
 #include <vector>
 #include <deque>
+#include <string>
 
 struct Link;
 struct Device;
@@ -314,6 +315,7 @@ struct Port
 
     static constexpr std::size_t kMaxFragBuffers = 64;
 
+    std::string name;
     Mac mac;
     uint16_t vlan = 0;
     bool tagged = false;

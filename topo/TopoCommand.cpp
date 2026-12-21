@@ -7,6 +7,7 @@
 #include "TopoCommand.hpp"
 #include "TopoCommandInternal.hpp"
 #include <sstream>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -49,7 +50,26 @@ void ExecuteCommand(Topology &topo, const std::vector<std::string> &t)
         BuildCommandTable();
 
     auto it = table.find(t[0]);
-    if (it == table.end())
-        throw std::invalid_argument("unknown command '" + t[0] + "'");
-    it->second(topo, t);
+    if (it != table.end())
+    {
+        it->second(topo, t);
+        return;
+    }
+    const std::size_t maxWords = std::min<std::size_t>(4, t.size());
+    for (std::size_t words = maxWords; words >= 2; --words)
+    {
+        std::string joined = t[0];
+        for (std::size_t i = 1; i < words; ++i)
+            joined += "-" + t[i];
+        auto jt = table.find(joined);
+        if (jt == table.end())
+            continue;
+        std::vector<std::string> args;
+        args.reserve(t.size() - words + 1);
+        args.push_back(joined);
+        args.insert(args.end(), t.begin() + words, t.end());
+        jt->second(topo, args);
+        return;
+    }
+    throw std::invalid_argument("unknown command '" + t[0] + "'");
 }

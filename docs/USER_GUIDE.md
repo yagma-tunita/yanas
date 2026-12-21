@@ -124,7 +124,7 @@ arp-inspection <switch> on|off
 dhcp-snooping-status <switch>
 lacp       <switch> <dev:idx> <key> [active|passive] | <dev:idx> off | clear
 lacp-status <switch>
-set-link   <dev:idx> down|up|loss|dup|jitter|mtu|clear
+set-link   <dev:idx|dev:name> down|up|loss|dup|jitter|mtu|clear
 remove-device <name>
 remove-port   <dev:idx>
 disconnect    <dev:idx>
@@ -152,7 +152,6 @@ udp-sink-status <device>
 udp-flow   <device> <dst> <dport> <count> <size> <interval>
 udp-flow-stop <device>
 udp-flow-status <device>
-traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]
 experiment-report [csv|json]
 multicast-send <device> <group> <dport> <text...>
 igmp-join  <device> <group>

@@ -369,7 +369,7 @@ namespace
             || c == "cheatsheet" || c == "quickstart" || c == "cheat"
             || c == "about" || c == "info"
             || c == "draw" || c == "tree" || c == "topology"
-            || c == "report" || c == "experiment-report" || c == "check" || c == "lint";
+            || c == "report" || c == "experiment-report" || c == "check" || c == "lint" || c == "validate";
     }
 
     const char *ExampleFor(const std::string &c)
@@ -532,6 +532,32 @@ namespace
                     t[0] = "nd6-table";
                 else if(!t.empty() && t[0] == "mac")
                     t[0] = "mac-table";
+                else if(!t.empty() && (t[0] == "device" || t[0] == "dev"))
+                {
+                    if(t.size() >= 2)
+                        t = { "describe", t[1] };
+                    else
+                        t = { "devices" };
+                }
+                else if(!t.empty() && (t[0] == "port" || t[0] == "link" ||
+                                       t[0] == "hw" || t[0] == "hardware"))
+                {
+                    if(t.size() >= 2)
+                        t = { "describe", t[1] };
+                    else
+                        t = { "describe" };
+                }
+                else if(!t.empty() && t[0] == "queue")
+                {
+                    if(t.size() >= 2)
+                        t = { "queue-status", t[1] };
+                    else
+                        t = { "queue-status" };
+                }
+                else if(!t.empty() && (t[0] == "group" || t[0] == "groups"))
+                {
+                    t = { "group", "list" };
+                }
                 else if(!t.empty() && (t[0] == "int" || t[0] == "interfaces"))
                     t[0] = "ports";
                 else if(!t.empty() && (t[0] == "status" || t[0] == "summary"))
@@ -908,7 +934,7 @@ namespace
             std::cout << YANAS_NAME << " " << YANAS_VERSION << " (" << YANAS_CHANNEL << ")\n";
             return;
         }
-        if (c == "check" || c == "lint")
+        if (c == "check" || c == "lint" || c == "validate")
         {
             bool strict = false;
             for(std::size_t i = 1; i < t.size(); ++i)

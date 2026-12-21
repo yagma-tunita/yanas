@@ -2,18 +2,25 @@
 
 All notable changes to yanas net are recorded here.
 
-## 0.2.2 — development
+## 0.2.2 — development (foundation stabilization)
 
+- Scope cleanup: fixed topology generators (`leaf-spine`/`clos`, `fat-tree`,
+  `hypercube`) and `traffic-matrix` moved to the 0.3 model archive; 0.2 keeps
+  only generic primitives and experiment infrastructure.
 - Multiple concurrent UDP flows per end device (`udp-flow` now appends a flow
   instead of replacing the previous one); `udp-flow-status` lists each flow.
-- `traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]` builds
-  deterministic all-to-all, ring, or hotspot flow matrices over IPv4 hosts.
-- Traffic matrix scenario and multi-flow unit coverage.
 - `experiment-report [csv|json]` aggregate metrics: throughput, loss,
   queue depth/delay, RED/ECN, PFC and UDP sink counters.
 - CLI `--param name=value` substitutes `{{name}}` in `.txt` scripts and
   `--sweep name=v1,v2,...` runs one scenario per value, emitting CSV metrics
   with an `ok` column (`examples/templates/experiment_sweep.txt`).
+- Command UX foundation: space-separated short forms (`add device`,
+  `set link`, `port queue`) are accepted alongside historical hyphenated
+  names; named ports (`device:name`) resolve in all port-referencing commands
+  and persist in scenes; `port-name`, `group`, `describe`, `show` object forms
+  and `validate` alias added.
+- Documentation: command naming conventions and the draft YN syntax are in
+  `docs/COMMAND_NAMING.md` and `docs/YN_SYNTAX.md`.
 - `v0.2.1` is frozen as the hardware/performance baseline; main exposes the
   0.2.1 version folder.
 

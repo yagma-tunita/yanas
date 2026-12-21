@@ -291,6 +291,25 @@ bool SaveTopologyJson(const Topology &topo, const std::string &path,
     }
     out << "],\n";
 
+    if(!topo.groups.empty())
+    {
+        out << "  \"groups\": [";
+        first = true;
+        for(const auto &kv : topo.groups)
+        {
+            if(!first) out << ",";
+            first = false;
+            out << "{\"name\":" << Quote(kv.first) << ",\"devices\":[";
+            for(std::size_t gi = 0; gi < kv.second.size(); ++gi)
+            {
+                if(gi) out << ",";
+                out << Quote(kv.second[gi]);
+            }
+            out << "]}";
+        }
+        out << "],\n";
+    }
+
     out << "  \"ports\": [";
     first = true;
     for(const auto &kv : topo.devices)
@@ -308,7 +327,10 @@ bool SaveTopologyJson(const Topology &topo, const std::string &path,
                 << ",\"ip6\":" << Quote(p->hasIp6 ? p->ip6.ToString() : std::string())
                 << ",\"prefix6\":" << int(p->prefix6)
                 << ",\"vlan\":" << p->vlan
-                << ",\"tagged\":" << (p->tagged ? "true" : "false") << "}";
+                << ",\"tagged\":" << (p->tagged ? "true" : "false");
+            if(!p->name.empty())
+                out << ",\"name\":" << Quote(p->name);
+            out << "}";
         }
     }
     out << "],\n";
@@ -1800,6 +1822,7 @@ bool ParseConfigJson(const std::string &path, std::vector<std::string> &cmds,
         {
             PortSpec ps;
             ps.device = p.S("device");
+            ps.name = p.S("name");
             ps.mac = p.S("mac");
             ps.ip = p.S("ip");
             ps.prefix = int(p.N("prefix", 0));
@@ -1871,22 +1894,24 @@ bool ParseConfigJson(const std::string &path, std::vector<std::string> &cmds,
         }
     }
 
-    const JVal *trafficMatrix = root.Get("trafficMatrix");
-    if(trafficMatrix && trafficMatrix->type == JVal::Arr)
+    AppendTopologyCommands(spec, cmds);
+
+    const JVal *groups = root.Get("groups");
+    if(groups && groups->type == JVal::Arr)
     {
-        for(const auto &m : trafficMatrix->arr)
+        for(const auto &g : groups->arr)
         {
-            TrafficMatrixSpec ms;
-            ms.mode = m.S("mode", "all");
-            ms.count = uint32_t(m.N("count", 1));
-            ms.size = uint32_t(m.N("size", 64));
-            ms.interval = uint64_t(m.N("interval", 1));
-            ms.port = uint16_t(m.N("port", 5000));
-            spec.trafficMatrices.push_back(std::move(ms));
+            std::string name = g.S("name");
+            const JVal *devs = g.Get("devices");
+            if(name.empty() || !devs || devs->type != JVal::Arr || devs->arr.empty())
+                continue;
+            std::string cmd = "group " + name + " add";
+            for(const auto &d : devs->arr)
+                if(d.type == JVal::Str && !d.str.empty())
+                    cmd += " " + d.str;
+            cmds.push_back(std::move(cmd));
         }
     }
-
-    AppendTopologyCommands(spec, cmds);
 
     ForEachJsonEntry(root, "switchHw", [&](const JVal &s) {
         const std::string dev = s.S("device");

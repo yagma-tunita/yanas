@@ -130,14 +130,14 @@ namespace
     Ipv4 group(t[2]);
     if ((group.value & 0xF0000000u) != 0xE0000000u)
         throw std::invalid_argument("mroute group must be 224.0.0.0/4");
-    auto inRef = ParsePortRef(t[3]);
+    auto inRef = ParsePortRef(topo, t[3]);
     if (inRef.first != t[1] || inRef.second >= r->portList.size())
         throw std::invalid_argument("mroute input port must belong to the router");
     Mroute mr;
     mr.in = r->portList[inRef.second];
     for (std::size_t i = 4; i < t.size(); ++i)
     {
-        auto ref = ParsePortRef(t[i]);
+        auto ref = ParsePortRef(topo, t[i]);
         if (ref.first != t[1] || ref.second >= r->portList.size())
             throw std::invalid_argument("mroute output port must belong to the router");
         Port *p = r->portList[ref.second];
@@ -191,14 +191,14 @@ namespace
     Ipv6 group;
     if (!Ipv6::TryParse(t[2], group) || group.bytes[0] != 0xFF)
         throw std::invalid_argument("mroute6 group must be an IPv6 multicast address");
-    auto inRef = ParsePortRef(t[3]);
+    auto inRef = ParsePortRef(topo, t[3]);
     if (inRef.first != t[1] || inRef.second >= r->portList.size())
         throw std::invalid_argument("mroute6 input port must belong to the router");
     Mroute6 mr;
     mr.in = r->portList[inRef.second];
     for (std::size_t i = 4; i < t.size(); ++i)
     {
-        auto ref = ParsePortRef(t[i]);
+        auto ref = ParsePortRef(topo, t[i]);
         if (ref.first != t[1] || ref.second >= r->portList.size())
             throw std::invalid_argument("mroute6 output port must belong to the router");
         Port *p = r->portList[ref.second];
@@ -532,7 +532,7 @@ namespace
     }
     if (t.size() != 4)
         throw std::invalid_argument("vrf <router> create <name> | vrf <router> <dev:idx> <name|default>");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("vrf port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -625,7 +625,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ra port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -670,7 +670,7 @@ namespace
     EndDevice *e = dynamic_cast<EndDevice *>(topo.FindDevice(t[1]));
     if (!e)
         throw std::invalid_argument("'" + t[1] + "' is not an end device");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= e->portList.size())
         throw std::invalid_argument("slaac port must belong to the device");
     Port *port = e->portList[ref.second];
@@ -695,7 +695,7 @@ namespace
     }
     if (t.size() == 4 && t[3] == "off")
     {
-        auto ref = ParsePortRef(t[2]);
+        auto ref = ParsePortRef(topo, t[2]);
         if (ref.first != t[1] || ref.second >= r->portList.size())
             throw std::invalid_argument("vrrp port must belong to the router");
         Port *port = r->portList[ref.second];
@@ -708,7 +708,7 @@ namespace
     }
     if (t.size() != 5 && t.size() != 6)
         throw std::invalid_argument("vrrp <router> <dev:idx> <vrid> <virtual-ip> [priority]");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("vrrp port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -779,7 +779,7 @@ namespace
     }
     if (t.size() == 4 && t[3] == "off")
     {
-        auto ref = ParsePortRef(t[2]);
+        auto ref = ParsePortRef(topo, t[2]);
         if (ref.first != t[1] || ref.second >= r->portList.size())
             throw std::invalid_argument("vrrp6 port must belong to the router");
         Port *port = r->portList[ref.second];
@@ -792,7 +792,7 @@ namespace
     }
     if (t.size() != 5 && t.size() != 6)
         throw std::invalid_argument("vrrp6 <router> <dev:idx> <vrid> <virtual-ip6> [priority]");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("vrrp6 port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -894,7 +894,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ecn-mark port must belong to the router");
     if (t[3] != "on" && t[3] != "off")
@@ -920,8 +920,8 @@ namespace
     if (t[2] != "on" || t.size() != 5)
         throw std::invalid_argument("nat <router> on <inside-dev:idx> <outside-dev:idx>");
 
-    auto in = ParsePortRef(t[3]);
-    auto out = ParsePortRef(t[4]);
+    auto in = ParsePortRef(topo, t[3]);
+    auto out = ParsePortRef(topo, t[4]);
     if (in.first != t[1] || out.first != t[1])
         throw std::invalid_argument("nat ports must belong to the router");
     if (in.second >= r->portList.size() || out.second >= r->portList.size())
@@ -1149,7 +1149,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ospf6-area port must belong to the router");
     Ipv4 area(t[3]);
@@ -1220,7 +1220,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ospf6-cost port must belong to the router");
     int cost = std::stoi(t[3]);
@@ -1238,7 +1238,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ospf6-passive port must belong to the router");
     if (t[3] != "on" && t[3] != "off")
@@ -1255,7 +1255,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ospf6-auth port must belong to the router");
     Port *port = r->portList[ref.second];
@@ -1509,7 +1509,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ospf-area port must belong to the router");
     Ipv4 area(t[3]);
@@ -1684,7 +1684,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ospf-cost port must belong to the router");
     unsigned cost = std::stoul(t[3]);
@@ -1704,7 +1704,7 @@ namespace
     Router *r = dynamic_cast<Router *>(topo.FindDevice(t[1]));
     if (!r)
         throw std::invalid_argument("'" + t[1] + "' is not a router");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= r->portList.size())
         throw std::invalid_argument("ospf-passive port must belong to the router");
     if (t[3] != "on" && t[3] != "off")

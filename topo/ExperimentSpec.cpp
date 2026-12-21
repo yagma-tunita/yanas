@@ -17,6 +17,8 @@ void AppendTopologyCommands(const ExperimentSpec &spec,
         cmds.push_back(std::move(cmd));
 
         const std::string ref = p.device + ":" + std::to_string(nextPort[p.device]++);
+        if(!p.name.empty())
+            cmds.push_back("port-name " + ref + " " + p.name);
         if(!p.ip6.empty())
             cmds.push_back("set-ip6 " + ref + " " + p.ip6 + "/" +
                            std::to_string(p.prefix6));
@@ -88,10 +90,4 @@ void AppendTopologyCommands(const ExperimentSpec &spec,
         }
     }
 
-    for(const TrafficMatrixSpec &m : spec.trafficMatrices)
-        cmds.push_back("traffic-matrix " + m.mode + " " +
-                       std::to_string(m.count) + " " +
-                       std::to_string(m.size) + " " +
-                       std::to_string(m.interval) + " " +
-                       std::to_string(m.port));
 }

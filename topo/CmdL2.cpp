@@ -41,7 +41,7 @@ namespace
     if (t.size() != 3)
         throw std::invalid_argument("set-vlan <dev:idx> <vid>");
 
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     unsigned vid = std::stoul(t[2]);
     if (vid > 4094)
         throw std::invalid_argument("vlan id out of range");
@@ -56,7 +56,7 @@ namespace
     if (t.size() != 2 && t.size() != 3)
         throw std::invalid_argument("set-trunk <dev:idx> [native-vid]");
 
-    auto ref = ParsePortRef(t[1]);
+    auto ref = ParsePortRef(topo, t[1]);
     unsigned native = (t.size() == 3) ? std::stoul(t[2]) : 1;
     if (native > 4094)
         throw std::invalid_argument("native vlan id out of range");
@@ -110,7 +110,7 @@ namespace
     Switch *sw = dynamic_cast<Switch *>(topo.FindDevice(t[1]));
     if (!sw)
         throw std::invalid_argument("'" + t[1] + "' is not a switch");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= sw->portList.size())
         throw std::invalid_argument("port must belong to the switch");
     Port *port = sw->portList[ref.second];
@@ -155,8 +155,8 @@ namespace
     Switch *sw = dynamic_cast<Switch *>(topo.FindDevice(t[1]));
     if (!sw)
         throw std::invalid_argument("'" + t[1] + "' is not a switch");
-    auto src = ParsePortRef(t[2]);
-    auto dst = ParsePortRef(t[3]);
+    auto src = ParsePortRef(topo, t[2]);
+    auto dst = ParsePortRef(topo, t[3]);
     if (src.first != t[1] || dst.first != t[1])
         throw std::invalid_argument("span ports must belong to the switch");
     if (src.second >= sw->portList.size() ||
@@ -225,7 +225,7 @@ namespace
     }
     if (t.size() != 4 && t.size() != 5)
         throw std::invalid_argument("lacp <switch> <dev:idx> <key> [active|passive] | <dev:idx> off | clear");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= sw->portList.size())
         throw std::invalid_argument("lacp port must belong to the switch");
     Port *port = sw->portList[ref.second];
@@ -303,7 +303,7 @@ namespace
     }
     if (t.size() == 5 && t[2] == "trust")
     {
-        auto ref = ParsePortRef(t[3]);
+        auto ref = ParsePortRef(topo, t[3]);
         if (ref.first != t[1] || ref.second >= sw->portList.size())
             throw std::invalid_argument("trust port must belong to the switch");
         if (t[4] != "on" && t[4] != "off")
@@ -374,7 +374,7 @@ namespace
     }
     if (t.size() != 4 && t.size() != 6)
         throw std::invalid_argument("port-security <switch> <dev:idx> max <count> [shutdown|drop] | <dev:idx> off | clear");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= sw->portList.size())
         throw std::invalid_argument("port-security port must belong to the switch");
     Port *port = sw->portList[ref.second];
@@ -420,7 +420,7 @@ namespace
     }
     if (t.size() != 4 && t.size() != 5)
         throw std::invalid_argument("storm-control <switch> <dev:idx> broadcast|multicast <pps> | <dev:idx> off | clear");
-    auto ref = ParsePortRef(t[2]);
+    auto ref = ParsePortRef(topo, t[2]);
     if (ref.first != t[1] || ref.second >= sw->portList.size())
         throw std::invalid_argument("storm-control port must belong to the switch");
     Port *port = sw->portList[ref.second];

@@ -799,7 +799,7 @@ docker run --rm -v "$PWD:/work" yanas-net examples/01_two_hosts.txt
 A composite GitHub Action is available at `.github/actions/ysn`; see
 `docs/DOCKER.md`. Release images are published to GHCR on `v*` tags.
 
-Positioning and comparisons: `docs/WHY.md`. Support options: `SUPPORT.md`.
+Positioning and comparisons: `docs/WHY.md`. Command naming conventions and the draft YN syntax are in `docs/COMMAND_NAMING.md` and `docs/YN_SYNTAX.md`. Support options: `SUPPORT.md`.
 
 Or with CMake presets (CTest runs unit tests; scenario suite on Unix):
 
@@ -885,7 +885,7 @@ and prints results in input order; a failing scenario makes the batch fail.
 `--trace` writes a deterministic JSONL event trace (time, seq, event name).
 `--check` lints duplicate IPs/MACs, dead ports, unreachable next hops, protocol
 state, and disconnections (`--strict` treats warnings as failures);
-`--param` substitutes `{{name}}` in a `.txt` script; `--sweep` runs the script once per comma-separated value and prints a CSV row of experiment metrics per run (`examples/templates/experiment_sweep.txt`). `experiment-report [csv|json]` emits deterministic aggregate throughput, loss, queue depth/delay, ECN/PFC and UDP sink metrics. `--report` prints topology/protocol/state plus the digest; `--digest` prints a
+`--param` substitutes `{{name}}` in a `.txt` script; `--sweep` runs the script once per comma-separated value and prints a CSV row of experiment metrics per run (`examples/templates/experiment_sweep.txt`). `experiment-report [csv|json]` emits deterministic aggregate throughput, loss, queue depth/delay, ECN/PFC and UDP sink metrics. Short space-separated command forms such as `add device`, `set link`, `port queue` are accepted alongside historical hyphenated names. Ports may be referenced as `device:index` or `device:name` after `port-name`; `group` manages named device sets; `describe`/`show port` inspect effective hardware state; `validate` is an alias of `check`/`lint`. `--report` prints topology/protocol/state plus the digest; `--digest` prints a
 deterministic SHA-256 of the final simulation state;
 `--expect-digest` exits non-zero on mismatch. `tests/golden/corpus.txt` and
 `tests/golden/traces.txt` are the cross-platform state/trace golden corpora
@@ -994,7 +994,6 @@ udp-sink-status <device>
 udp-flow   <device> <dst> <dport> <count> <size> <interval>
 udp-flow-stop <device>
 udp-flow-status <device>
-traffic-matrix <all|ring|hotspot> <count> <size> <interval> [port]
 experiment-report [csv|json]
 multicast-send <device> <group> <dport> <text...> # send IPv4 multicast
 igmp-join  <device> <group>                    # join a multicast group

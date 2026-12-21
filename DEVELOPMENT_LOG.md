@@ -4161,6 +4161,40 @@ Conventions:
 
 ---
 
+## Phase 251 — 0.2 scope isolation (2026-12-21)
+
+- Archived the fixed-model work on branch `0.3-models-archive`:
+  `traffic-matrix` and the `leaf-spine` / `clos` / `fat-tree` / `hypercube`
+  generators are no longer part of the 0.2 surface.
+- 0.2.2 is now a foundation-stabilization release: generic multi-flow UDP,
+  `experiment-report`, `--param` and `--sweep` remain; fixed models belong to
+  0.3.
+- Removed the corresponding commands, typed-spec field, JSON input, tests,
+  examples and current-capability docs from the 0.2 branch.
+
+---
+
+## Phase 252 — Command UX, named objects and YN draft (2026-12-21)
+
+- Added `docs/COMMAND_NAMING.md` and `docs/YN_SYNTAX.md` as the Stage 1
+  command and model-file design drafts; no parser change is implied by YN yet.
+- Command dispatch accepts space-separated forms by joining up to four leading
+  words with hyphens when no exact command exists, so `add device`,
+  `set link`, `port queue`, `port sched`, `queue status` and similar forms work
+  alongside legacy hyphenated names.
+- Added named ports: `Port::name`, `port-name <ref> <name|clear>`, and
+  `device:name` resolution through `ParsePortRef` for every port-referencing
+  command; names and groups persist through scene save/load.
+- Added runtime device groups (`group <name> add|remove|clear|list`) as generic
+  batch targets for the later crash/fault work.
+- Added `describe <device|ref>` effective hardware/link/queue/PFC view and
+  `show device|port|link|queue|groups` aliases; `validate` is now an alias of
+  `check`/`lint`.
+- Scenario `tests/ux_foundation.txt` covers short commands, named port refs,
+  groups, describe/show and validation.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.

@@ -54,6 +54,7 @@ void Topology::Clear()
     devices.clear();
     deviceIndex.clear();
     faults.clear();
+    groups.clear();
 }
 
 namespace
@@ -119,6 +120,15 @@ void Topology::RemoveDevice(const std::string &name)
     d->portList.clear();
     devices.erase(name);
     deviceIndex.erase(name);
+    for(auto git = groups.begin(); git != groups.end(); )
+    {
+        auto &v = git->second;
+        v.erase(std::remove(v.begin(), v.end(), name), v.end());
+        if(v.empty())
+            git = groups.erase(git);
+        else
+            ++git;
+    }
 }
 
 void Topology::Disconnect(const std::string &device, std::size_t idx)
@@ -142,6 +152,10 @@ void Topology::RenameDevice(const std::string &oldName, const std::string &newNa
     devices.erase(it);
     deviceIndex.erase(oldName);
     deviceIndex.erase(newName);
+    for(auto &kv : groups)
+        for(std::string &member : kv.second)
+            if(member == oldName)
+                member = newName;
 }
 
 void Topology::SetPortIp(const std::string &device, std::size_t idx,
