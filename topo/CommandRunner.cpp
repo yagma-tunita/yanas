@@ -3,6 +3,7 @@
 #include "TopoCommand.hpp"
 #include "Topology.hpp"
 #include "JsonConfig.hpp"
+#include "ExperimentMetrics.hpp"
 #include "Lint.hpp"
 #include "../engine/Engine.hpp"
 #include "../engine/Pcap.hpp"
@@ -1314,89 +1315,6 @@ std::string StateDigest(Topology &topo, Engine &engine)
         PrintTreeChildren(topo, start, "", seen);
     }
 
-    struct ExperimentMetrics
-    {
-        uint64_t time = 0;
-        std::size_t devices = 0;
-        std::size_t links = 0;
-        uint64_t rxFrames = 0;
-        uint64_t txFrames = 0;
-        uint64_t portDrops = 0;
-        uint64_t linkFrames = 0;
-        uint64_t linkBytes = 0;
-        uint64_t linkDrops = 0;
-        uint64_t linkBusyNs = 0;
-        uint64_t queueDepth = 0;
-        uint64_t queueBytes = 0;
-        uint64_t queueDrops = 0;
-        uint64_t redDrops = 0;
-        uint64_t ecnMarks = 0;
-        uint64_t queueServed = 0;
-        uint64_t queueDelaySum = 0;
-        uint64_t queueDelayMax = 0;
-        uint64_t pfcSent = 0;
-        uint64_t pfcReceived = 0;
-        uint64_t udpSinkPackets = 0;
-        uint64_t udpSinkBytes = 0;
-        uint64_t nodeCrashes = 0;
-        uint64_t nodeBoots = 0;
-        uint64_t nodeDownTicks = 0;
-        uint64_t crashDroppedFrames = 0;
-        uint64_t crashDroppedBytes = 0;
-    };
-
-    ExperimentMetrics CollectExperimentMetrics(Topology &topo, Engine &engine)
-    {
-        ExperimentMetrics m;
-        m.time = engine.Now();
-        m.devices = topo.devices.size();
-        m.links = topo.links.size();
-        for (const auto &kv : topo.devices)
-        {
-            const Device *d = kv.second.get();
-            m.nodeCrashes += d->lifecycle.crashes;
-            m.nodeBoots += d->lifecycle.boots;
-            m.nodeDownTicks += d->Downtime(m.time);
-            m.crashDroppedFrames += d->lifecycle.crashDroppedFrames;
-            m.crashDroppedBytes += d->lifecycle.crashDroppedBytes;
-            const EndDevice *ed = dynamic_cast<const EndDevice *>(d);
-            if (ed)
-            {
-                m.udpSinkPackets += ed->udpSinkPackets;
-                m.udpSinkBytes += ed->udpSinkBytes;
-            }
-            for (const Port *p : d->portList)
-            {
-                m.rxFrames += p->counters.rx;
-                m.txFrames += p->counters.tx;
-                m.portDrops += p->counters.drop;
-                if (p->link)
-                {
-                    const int side = p->link->A == p ? 0 : 1;
-                    m.linkFrames += p->link->frames[side];
-                    m.linkBytes += p->link->bytes[side];
-                    m.linkDrops += p->link->drops[side];
-                    m.linkBusyNs += p->link->busyTicks[side];
-                }
-                for (const Port::PortQueue &q : p->queue.list)
-                {
-                    m.queueDepth += q.frames.size();
-                    m.queueBytes += q.bytes;
-                    m.queueDrops += q.drops;
-                    m.redDrops += q.redDrops;
-                    m.ecnMarks += q.ecnMarks;
-                    m.queueServed += q.served;
-                    m.queueDelaySum += q.delaySum;
-                    if (q.delayMax > m.queueDelayMax)
-                        m.queueDelayMax = q.delayMax;
-                }
-                m.pfcSent += p->pfc.sent;
-                m.pfcReceived += p->pfc.received;
-            }
-        }
-        return m;
-    }
-
     void PrintExperimentReport(CommandContext &ctx, const std::string &format)
     {
         if (!ctx.topo || !ctx.engine)
@@ -1404,10 +1322,6 @@ std::string StateDigest(Topology &topo, Engine &engine)
         if (format != "csv" && format != "json")
             throw std::invalid_argument("experiment-report format must be csv or json");
         ExperimentMetrics m = CollectExperimentMetrics(*ctx.topo, *ctx.engine);
-        const double throughput = m.time
-            ? double(m.linkBytes) * 8.0e9 / double(m.time) : 0.0;
-        const double avgDelay = m.queueServed
-            ? double(m.queueDelaySum) / double(m.queueServed) : 0.0;
         if (format == "csv")
         {
             std::cout << "time_ns,devices,links,rx_frames,tx_frames,port_drops,"
@@ -1420,14 +1334,14 @@ std::string StateDigest(Topology &topo, Engine &engine)
             std::cout << m.time << "," << m.devices << "," << m.links << ","
                       << m.rxFrames << "," << m.txFrames << "," << m.portDrops << ","
                       << m.linkFrames << "," << m.linkBytes << "," << m.linkDrops << ","
-                      << m.linkBusyNs << "," << throughput << ","
-                      << m.queueDepth << "," << m.queueBytes << "," << m.queueDrops << ","
+                      << m.linkBusyNs << "," << m.throughputBps << ","
+                      << m.queueDepthPackets << "," << m.queueBytes << "," << m.queueDrops << ","
                       << m.redDrops << "," << m.ecnMarks << "," << m.queueServed << ","
-                      << avgDelay << "," << m.queueDelayMax << ","
+                      << m.avgQueueDelayNs << "," << m.maxQueueDelayNs << ","
                       << m.pfcSent << "," << m.pfcReceived << ","
                       << m.udpSinkPackets << "," << m.udpSinkBytes << ","
                       << m.nodeCrashes << "," << m.nodeBoots << ","
-                      << m.nodeDownTicks << "," << m.crashDroppedFrames << ","
+                      << m.nodeDownNs << "," << m.crashDroppedFrames << ","
                       << m.crashDroppedBytes << "\n";
             return;
         }
@@ -1441,22 +1355,22 @@ std::string StateDigest(Topology &topo, Engine &engine)
                   << ",\"linkBytes\":" << m.linkBytes
                   << ",\"linkDrops\":" << m.linkDrops
                   << ",\"linkBusyNs\":" << m.linkBusyNs
-                  << ",\"throughputBps\":" << throughput
-                  << ",\"queueDepthPackets\":" << m.queueDepth
+                  << ",\"throughputBps\":" << m.throughputBps
+                  << ",\"queueDepthPackets\":" << m.queueDepthPackets
                   << ",\"queueBytes\":" << m.queueBytes
                   << ",\"queueDrops\":" << m.queueDrops
                   << ",\"redDrops\":" << m.redDrops
                   << ",\"ecnMarks\":" << m.ecnMarks
                   << ",\"queueServed\":" << m.queueServed
-                  << ",\"avgQueueDelayNs\":" << avgDelay
-                  << ",\"maxQueueDelayNs\":" << m.queueDelayMax
+                  << ",\"avgQueueDelayNs\":" << m.avgQueueDelayNs
+                  << ",\"maxQueueDelayNs\":" << m.maxQueueDelayNs
                   << ",\"pfcSent\":" << m.pfcSent
                   << ",\"pfcReceived\":" << m.pfcReceived
                   << ",\"udpSinkPackets\":" << m.udpSinkPackets
                   << ",\"udpSinkBytes\":" << m.udpSinkBytes
                   << ",\"nodeCrashes\":" << m.nodeCrashes
                   << ",\"nodeBoots\":" << m.nodeBoots
-                  << ",\"nodeDownNs\":" << m.nodeDownTicks
+                  << ",\"nodeDownNs\":" << m.nodeDownNs
                   << ",\"crashDroppedFrames\":" << m.crashDroppedFrames
                   << ",\"crashDroppedBytes\":" << m.crashDroppedBytes << "}\n";
     }

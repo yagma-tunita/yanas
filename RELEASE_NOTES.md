@@ -1,3 +1,44 @@
+# yanas net 0.2.2 release candidate
+
+This release stabilizes the 0.2.x simulator-foundation line and closes the
+hardware, runtime-control, observability and scripting work before the 0.3
+data-center model series.
+
+## Highlights
+
+- Hardware foundation: nanosecond time base, link rates and wire
+  serialization, per-port queues with SP/WRR scheduling, RED/WRED/ECN,
+  shared switch buffers, switch fabric delay/speedup, NIC caps, PFC, link
+  BER/FCS and fault/lifecycle metrics.
+- Node lifecycle: `node crash`, `node recover|boot [cold|warm]`, `node status`,
+  deterministic batch selectors (`@group`, globs, `all`, `%` samples with
+  `seed:`), scheduled `fault crash at|every` with optional automatic recovery.
+- Command UX: short space-separated forms (`add device`, `set link`,
+  `port queue`) alongside historical hyphenated names; named ports and groups;
+  `describe`, `show` object forms and `validate`.
+- Interactive live monitor: read-only separate terminal dashboard with
+  overview, nodes, ports/links, queues, flows and fault/crash schedules;
+  `--monitor auto|off|on|attach <snapshot>` with headless fallback.
+- Lua runtime API: device groups, batch crash/recovery, lifecycle and metric
+  tables, UDP flow table, port naming, deterministic `after`/`every` callbacks
+  and `cancel_timers`.
+- Generic experiment tooling: multiple UDP flows per host, `experiment-report`
+  CSV/JSON metrics, and `--param`/`--sweep` parameter sweeps.
+
+## Scope boundary
+
+- Fixed topology generators (`leaf-spine`/`clos`/`fat-tree`/`hypercube`) and
+  `traffic-matrix` are archived on `0.3-models-archive`; they are not part of
+  0.2.2.
+- YN syntax and custom model file format are deferred to the 0.3 series.
+- Existing `.yn` JSON scenes and `.txt`/`.lua` inputs remain compatible.
+
+## Verification
+
+- 2615 unit checks, Linux 268 / Windows 246 scenarios, golden state/trace
+  corpora, fuzz, pcapcheck, soak and performance gates pass at release
+  preparation time.
+
 # yanas net 0.1.0 beta
 
 This is the first public beta of yanas net, a deterministic offline

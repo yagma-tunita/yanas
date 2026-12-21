@@ -4261,6 +4261,22 @@ Conventions:
 
 ---
 
+## Phase 256 ? 0.2.2 consolidation and release preparation (2026-12-21)
+
+- Refactored aggregate experiment metrics into shared
+  `topo/ExperimentMetrics.{hpp,cpp}` used by `experiment-report`, the live
+  monitor snapshot writer and Lua `topo.metrics()`, eliminating three drifting
+  copies of the same aggregation.
+- Consolidated Lua device table construction and timer cancellation helpers;
+  monitor title handling moved to one write per child process.
+- Updated README, CHANGELOG (`0.2.2 ? release candidate`), and added the 0.2.2
+  release-notes section. Fixed topology generators/traffic-matrix remain on
+  `0.3-models-archive`; YN syntax remains a 0.3 deliverable.
+- Quality gate for closure: unit, Linux/Windows scenarios, golden corpora,
+  fuzz, pcapcheck, soak and performance checks.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.

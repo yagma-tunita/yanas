@@ -1,6 +1,7 @@
 #include "Monitor.hpp"
 #include "../engine/Engine.hpp"
 #include "../topo/Topology.hpp"
+#include "../topo/ExperimentMetrics.hpp"
 #include "../device/Device.hpp"
 #include "../device/Port.hpp"
 #include "../device/EndDevice.hpp"
@@ -430,13 +431,7 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if(!out)
         return false;
-    uint64_t rxFrames = 0, txFrames = 0, portDrops = 0;
-    uint64_t linkFrames = 0, linkBytes = 0, linkDrops = 0, linkBusy = 0;
-    uint64_t queueDepth = 0, queueBytes = 0, queueDrops = 0, redDrops = 0;
-    uint64_t ecnMarks = 0, pfcSent = 0, pfcRecv = 0;
-    uint64_t udpSinkPackets = 0, udpSinkBytes = 0;
-    uint64_t nodeCrashes = 0, nodeBoots = 0, nodeDown = 0;
-    uint64_t crashDropFrames = 0, crashDropBytes = 0;
+    ExperimentMetrics metrics = CollectExperimentMetrics(topo, engine);
 
     out << "V|1\n";
     out << "T|" << engine.Now() << "\n";
@@ -450,15 +445,7 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
             tx += p->counters.tx;
             drops += p->counters.drop;
         }
-        rxFrames += rx;
-        txFrames += tx;
-        portDrops += drops;
         const uint64_t down = d->Downtime(engine.Now());
-        nodeCrashes += d->lifecycle.crashes;
-        nodeBoots += d->lifecycle.boots;
-        nodeDown += down;
-        crashDropFrames += d->lifecycle.crashDroppedFrames;
-        crashDropBytes += d->lifecycle.crashDroppedBytes;
         out << "D|" << Sanitize(kv.first) << "|" << KindOf(d) << "|"
             << (d->IsCrashed() ? "crashed" : "up") << "|"
             << d->lifecycle.crashes << "|" << d->lifecycle.boots << "|"
@@ -467,11 +454,6 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
             << d->lifecycle.crashDroppedBytes << "|"
             << rx << "|" << tx << "|" << drops << "\n";
         const EndDevice *ed = dynamic_cast<const EndDevice *>(d);
-        if(ed)
-        {
-            udpSinkPackets += ed->udpSinkPackets;
-            udpSinkBytes += ed->udpSinkBytes;
-        }
         for(std::size_t pi = 0; pi < d->portList.size(); ++pi)
         {
             const Port *p = d->portList[pi];
@@ -506,17 +488,6 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
                     << (q.served ? q.delaySum / q.served : 0) << "|"
                     << q.delayMax << "\n";
             }
-            queueDepth += qDepth;
-            queueBytes += qBytes;
-            queueDrops += qDrops;
-            redDrops += red;
-            ecnMarks += ecn;
-            linkFrames += p->link ? p->link->frames[p->link->A == p ? 0 : 1] : 0;
-            linkBytes += p->link ? p->link->bytes[p->link->A == p ? 0 : 1] : 0;
-            linkDrops += p->link ? p->link->drops[p->link->A == p ? 0 : 1] : 0;
-            linkBusy += p->link ? p->link->busyTicks[p->link->A == p ? 0 : 1] : 0;
-            pfcSent += p->pfc.sent;
-            pfcRecv += p->pfc.received;
             out << "P|" << Sanitize(kv.first) << "|" << pi << "|"
                 << (p->name.empty() ? "-" : Sanitize(p->name)) << "|"
                 << (p->fault.down ? "down" : p->fault.deviceDown ? "device-down" : "up")
@@ -543,30 +514,28 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
         out << "X|" << Sanitize(f.kind) << "|" << Sanitize(f.action) << "|"
             << f.at << "|" << Sanitize(f.target) << "|" << Sanitize(f.mode) << "|"
             << f.recoverAfter << "|" << f.period << "|" << f.count << "\n";
-    const double throughput = engine.Now()
-        ? double(linkBytes) * 8.0e9 / double(engine.Now()) : 0.0;
-    out << "M|throughputBps|" << throughput << "\n"
-        << "M|rxFrames|" << rxFrames << "\n"
-        << "M|txFrames|" << txFrames << "\n"
-        << "M|portDrops|" << portDrops << "\n"
-        << "M|linkFrames|" << linkFrames << "\n"
-        << "M|linkBytes|" << linkBytes << "\n"
-        << "M|linkDrops|" << linkDrops << "\n"
-        << "M|linkBusyNs|" << linkBusy << "\n"
-        << "M|queueDepthPackets|" << queueDepth << "\n"
-        << "M|queueBytes|" << queueBytes << "\n"
-        << "M|queueDrops|" << queueDrops << "\n"
-        << "M|redDrops|" << redDrops << "\n"
-        << "M|ecnMarks|" << ecnMarks << "\n"
-        << "M|pfcSent|" << pfcSent << "\n"
-        << "M|pfcReceived|" << pfcRecv << "\n"
-        << "M|udpSinkPackets|" << udpSinkPackets << "\n"
-        << "M|udpSinkBytes|" << udpSinkBytes << "\n"
-        << "M|nodeCrashes|" << nodeCrashes << "\n"
-        << "M|nodeBoots|" << nodeBoots << "\n"
-        << "M|nodeDownNs|" << nodeDown << "\n"
-        << "M|crashDroppedFrames|" << crashDropFrames << "\n"
-        << "M|crashDroppedBytes|" << crashDropBytes << "\n"
+    out << "M|throughputBps|" << metrics.throughputBps << "\n"
+        << "M|rxFrames|" << metrics.rxFrames << "\n"
+        << "M|txFrames|" << metrics.txFrames << "\n"
+        << "M|portDrops|" << metrics.portDrops << "\n"
+        << "M|linkFrames|" << metrics.linkFrames << "\n"
+        << "M|linkBytes|" << metrics.linkBytes << "\n"
+        << "M|linkDrops|" << metrics.linkDrops << "\n"
+        << "M|linkBusyNs|" << metrics.linkBusyNs << "\n"
+        << "M|queueDepthPackets|" << metrics.queueDepthPackets << "\n"
+        << "M|queueBytes|" << metrics.queueBytes << "\n"
+        << "M|queueDrops|" << metrics.queueDrops << "\n"
+        << "M|redDrops|" << metrics.redDrops << "\n"
+        << "M|ecnMarks|" << metrics.ecnMarks << "\n"
+        << "M|pfcSent|" << metrics.pfcSent << "\n"
+        << "M|pfcReceived|" << metrics.pfcReceived << "\n"
+        << "M|udpSinkPackets|" << metrics.udpSinkPackets << "\n"
+        << "M|udpSinkBytes|" << metrics.udpSinkBytes << "\n"
+        << "M|nodeCrashes|" << metrics.nodeCrashes << "\n"
+        << "M|nodeBoots|" << metrics.nodeBoots << "\n"
+        << "M|nodeDownNs|" << metrics.nodeDownNs << "\n"
+        << "M|crashDroppedFrames|" << metrics.crashDroppedFrames << "\n"
+        << "M|crashDroppedBytes|" << metrics.crashDroppedBytes << "\n"
         << "E|\n";
     out.close();
     if(!out)
@@ -637,6 +606,8 @@ MonitorSession::~MonitorSession()
 bool RunMonitorChild(const std::string &snapshotPath, const std::string &title)
 {
     EnableAnsi();
+    if(!title.empty())
+        std::cout << "\x1b]0;" << title << "\x07" << std::flush;
     std::signal(SIGINT, OnMonitorSignal);
     std::signal(SIGTERM, OnMonitorSignal);
     const std::string stopPath = snapshotPath + ".stop";
@@ -654,8 +625,6 @@ bool RunMonitorChild(const std::string &snapshotPath, const std::string &title)
         if(s.valid)
         {
             missing = 0;
-            if(!title.empty())
-                std::cout << "\x1b]0;" << title << "\x07";
             Render(s, snapshotPath, ++frame);
         }
         else
