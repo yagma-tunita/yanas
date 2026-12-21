@@ -95,6 +95,71 @@ rm -f /tmp/yn_cov_monitor_empty.snap.stop
 ( sleep 1; touch /tmp/yn_cov_monitor_empty.snap.stop ) &
 timeout 3 "$EXE" --monitor attach /tmp/yn_cov_monitor_empty.snap >/dev/null 2>&1 || true
 rm -f /tmp/yn_cov_monitor_big.snap /tmp/yn_cov_monitor_big.snap.stop /tmp/yn_cov_monitor_empty.snap /tmp/yn_cov_monitor_empty.snap.stop /tmp/yanas-monitor-*
+cat > /tmp/yn_cov_lua_error.lua <<'EOF'
+after(1, function() error("boom") end)
+run(2)
+EOF
+"$EXE" -q /tmp/yn_cov_lua_error.lua >/dev/null 2>&1 || true
+cat > /tmp/yn_cov_lua_every_error.lua <<'EOF'
+every(1, function() error("boom") end, 2)
+run(3)
+EOF
+"$EXE" -q /tmp/yn_cov_lua_every_error.lua >/dev/null 2>&1 || true
+cat > /tmp/yn_cov_lua_callbacks.lua <<'EOF'
+after(1, function()
+  assert(not pcall(function() run(1) end))
+  assert(not pcall(function() exec("run 1") end))
+end)
+run(2)
+EOF
+"$EXE" -q /tmp/yn_cov_lua_callbacks.lua >/dev/null 2>&1 || true
+cat > /tmp/yn_cov_edges.txt <<'EOF'
+add device A end
+fault crash at
+fault crash at 1s
+fault crash at 1s @none
+fault crash every 0s A
+fault crash count 1
+node crash
+node recover
+node bogus
+node status @none
+port name A:0 bad!name
+group edge add NOPE
+describe NOPE
+describe A:9
+port queue
+port queue A:0 off
+port queue A:0 on
+port queue A:0 on 100 1 mgmt bad
+port queue A:0 prio 9 on 100
+port queue A:0 red 0 0 1 0.5
+port queue A:0 wred 0 64 0 1 0.5
+port sched A:0
+port sched A:0 wrr
+queue status A:9
+link stats A:9
+switch delay SW 1ns
+switch buffer SW 100
+pfc A:0
+pfc A:0 status
+set nic A rate bad
+set link A:0 bad
+set port A:0 bad
+set device A bad
+set device A mtbf bad
+fault flap A:0 1 1
+fault every 1s A:0 down 0
+fault at 1s A:0 down
+EOF
+"$EXE" -q --keep-going /tmp/yn_cov_edges.txt >/dev/null 2>&1 || true
+rm -f /tmp/yn_cov_lua_error.lua /tmp/yn_cov_lua_every_error.lua /tmp/yn_cov_lua_callbacks.lua /tmp/yn_cov_edges.txt
+"$EXE" --monitor off -q tests/auto_ping.txt >/dev/null 2>&1 || true
+"$EXE" --monitor auto -q tests/auto_ping.txt >/dev/null 2>&1 || true
+"$EXE" --monitor bogus >/dev/null 2>&1 || true
+"$EXE" --monitor attach >/dev/null 2>&1 || true
+"$EXE" --param bad >/dev/null 2>&1 || true
+"$EXE" --sweep bad tests/experiment_sweep_nonexistent.txt >/dev/null 2>&1 || true
 "$EXE" --no-lua tests/lua_ping.lua >/dev/null 2>&1 || true
 "$EXE" --quiet --keep-going tests/auto_ping.txt >/dev/null 2>&1 || true
 for tmpl in basic ospf6 multicast; do

@@ -476,12 +476,11 @@ namespace
                 d->Crash(now);
             if(recoverAfter > 0)
             {
-                std::vector<Device *> rec = targets;
                 eng->ScheduleAfter(recoverAfter,
                     std::make_unique<FaultOnceEvent>(
-                        [rec, cold, eng]() {
+                        [targets, cold, eng]() {
                             uint64_t t = eng->Now();
-                            for(Device *d : rec)
+                            for(Device *d : targets)
                                 if(d->IsCrashed())
                                     d->Boot(cold, t);
                         }, cancel));

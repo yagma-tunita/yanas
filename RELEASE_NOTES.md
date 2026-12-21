@@ -35,9 +35,9 @@ data-center model series.
 
 ## Verification
 
-- 2615 unit checks, Linux 268 / Windows 246 scenarios, golden state/trace
-  corpora, fuzz, pcapcheck, soak and performance gates pass at release
-  preparation time.
+- 2615 unit checks, 85.1% coverage, Linux 268 / Windows 246 scenarios,
+  golden state/trace corpora, fuzz, pcapcheck, soak and performance gates
+  pass at release preparation time.
 
 # yanas net 0.1.0 beta
 
