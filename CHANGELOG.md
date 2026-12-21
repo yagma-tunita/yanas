@@ -30,8 +30,7 @@ All notable changes to yanas net are recorded here.
   during long `run` calls; `--monitor auto|off|attach <snapshot>` with
   headless/CI auto-open suppression and manual attach fallback.
 - Documentation: command naming conventions are in `docs/COMMAND_NAMING.md`.
-  YN syntax definition is explicitly deferred until the later file-format
-  stage.
+  YN syntax definition is moved to the 0.3 series.
 - `v0.2.1` is frozen as the hardware/performance baseline; main exposes the
   0.2.1 version folder.
 
