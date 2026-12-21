@@ -2,6 +2,7 @@
 #include "../topo/CommandRunner.hpp"
 #include "../engine/Engine.hpp"
 #include "../topo/Topology.hpp"
+#include "../topo/TopoCommandInternal.hpp"
 #include "../device/Device.hpp"
 #include "../device/EndDevice.hpp"
 #include "../device/Switch.hpp"
@@ -16,9 +17,13 @@
 #include <iostream>
 #include <fstream>
 #include <string>
+#include <sstream>
+#include <memory>
+#include <vector>
 #include <exception>
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 
 namespace
 {
@@ -198,15 +203,119 @@ end
         }
     }
 
+    struct LuaTimerState
+    {
+        bool alive = true;
+    };
+
     struct LuaCtx
     {
         CommandContext *cmd;
+        lua_State *L = nullptr;
+        bool failed = false;
+        bool inCallback = false;
+        std::string error;
+        std::vector<std::shared_ptr<LuaTimerState>> timers;
     };
+
+    int RunLuaCallback(LuaCtx *ctx, int ref, uint64_t nowNs)
+    {
+        lua_rawgeti(ctx->L, LUA_REGISTRYINDEX, ref);
+        lua_pushinteger(ctx->L, lua_Integer(nowNs));
+        int status = lua_pcall(ctx->L, 1, 0, 0);
+        if(status != LUA_OK)
+        {
+            const char *msg = lua_tostring(ctx->L, -1);
+            ctx->failed = true;
+            ctx->error = msg ? msg : "lua callback error";
+            lua_pop(ctx->L, 1);
+            return status;
+        }
+        return status;
+    }
+
+    struct LuaOnceEvent : Event
+    {
+        LuaCtx *ctx;
+        int ref;
+        std::shared_ptr<LuaTimerState> state;
+        LuaOnceEvent(LuaCtx *c, int r, std::shared_ptr<LuaTimerState> s)
+            : ctx(c), ref(r), state(std::move(s)) {}
+        void Execute(Engine &e) override
+        {
+            if(!state || !state->alive)
+                return;
+            ctx->inCallback = true;
+            int status = RunLuaCallback(ctx, ref, e.Now());
+            ctx->inCallback = false;
+            luaL_unref(ctx->L, LUA_REGISTRYINDEX, ref);
+            if(status != LUA_OK)
+                e.halted = true;
+        }
+        const char *Name() const override { return "lua-after"; }
+    };
+
+    struct LuaRepeatEvent : Event
+    {
+        LuaCtx *ctx;
+        int ref;
+        std::shared_ptr<LuaTimerState> state;
+        uint64_t periodNs;
+        uint64_t remaining;
+        LuaRepeatEvent(LuaCtx *c, int r, std::shared_ptr<LuaTimerState> s,
+                       uint64_t p, uint64_t n)
+            : ctx(c), ref(r), state(std::move(s)), periodNs(p), remaining(n) {}
+        void Execute(Engine &e) override
+        {
+            if(!state || !state->alive)
+                return;
+            ctx->inCallback = true;
+            int status = RunLuaCallback(ctx, ref, e.Now());
+            ctx->inCallback = false;
+            if(status != LUA_OK)
+            {
+                luaL_unref(ctx->L, LUA_REGISTRYINDEX, ref);
+                e.halted = true;
+                return;
+            }
+            if(remaining == 1)
+            {
+                luaL_unref(ctx->L, LUA_REGISTRYINDEX, ref);
+                return;
+            }
+            if(remaining > 1)
+                --remaining;
+            if(state->alive && !ctx->failed)
+                e.ScheduleAfter(periodNs,
+                    std::make_unique<LuaRepeatEvent>(ctx, ref, state,
+                                                     periodNs, remaining));
+        }
+        const char *Name() const override { return "lua-every"; }
+    };
+
+    bool SecondsToNs(lua_Number sec, uint64_t &ns)
+    {
+        if(sec < 0 || sec > 1e9)
+            return false;
+        ns = uint64_t(sec * 1e9 + 0.5);
+        return true;
+    }
 
     int L_exec(lua_State *L)
     {
         auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
         const char *line = luaL_checkstring(L, 1);
+        if(ctx->failed)
+            return luaL_error(L, "%s", ctx->error.c_str());
+        if(ctx->inCallback)
+        {
+            std::istringstream iss(line);
+            std::string first;
+            iss >> first;
+            if(first == "run" || first == "wait" || first == "step" ||
+               first == "bench" || first == "quit")
+                return luaL_error(L, "%s is not allowed inside a timer callback", first.c_str());
+        }
         try
         {
             RunScriptLine(*ctx->cmd, line);
@@ -215,6 +324,8 @@ end
         {
             return luaL_error(L, "%s", e.what());
         }
+        if(ctx->failed)
+            return luaL_error(L, "%s", ctx->error.c_str());
         return 0;
     }
 
@@ -528,6 +639,27 @@ end
             kind = "router";
         lua_pushstring(L, kind);
         lua_setfield(L, -2, "kind");
+        const uint64_t nowNs = ctx->cmd->engine ? ctx->cmd->engine->Now() : 0;
+        lua_pushboolean(L, d->IsCrashed());
+        lua_setfield(L, -2, "crashed");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.crashes));
+        lua_setfield(L, -2, "crashes");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.boots));
+        lua_setfield(L, -2, "boots");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.coldBoots));
+        lua_setfield(L, -2, "cold");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.warmBoots));
+        lua_setfield(L, -2, "warm");
+        lua_pushinteger(L, lua_Integer(d->Downtime(nowNs)));
+        lua_setfield(L, -2, "downNs");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.lastCrashAt));
+        lua_setfield(L, -2, "lastCrash");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.lastBootAt));
+        lua_setfield(L, -2, "lastBoot");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.crashDroppedFrames));
+        lua_setfield(L, -2, "crashDropFrames");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.crashDroppedBytes));
+        lua_setfield(L, -2, "crashDropBytes");
 
         lua_newtable(L);
         for(std::size_t i = 0; i < d->portList.size(); ++i)
@@ -538,6 +670,17 @@ end
             lua_setfield(L, -2, "index");
             lua_pushstring(L, p->mac.ToString().c_str());
             lua_setfield(L, -2, "mac");
+            if(!p->name.empty())
+            {
+                lua_pushstring(L, p->name.c_str());
+                lua_setfield(L, -2, "name");
+            }
+            lua_pushinteger(L, lua_Integer(p->counters.rx));
+            lua_setfield(L, -2, "rx");
+            lua_pushinteger(L, lua_Integer(p->counters.tx));
+            lua_setfield(L, -2, "tx");
+            lua_pushinteger(L, lua_Integer(p->counters.drop));
+            lua_setfield(L, -2, "drop");
             if(p->hasIp)
             {
                 lua_pushstring(L, p->ip.ToString().c_str());
@@ -639,6 +782,365 @@ end
         return 1;
     }
 
+    void PushDeviceTable(lua_State *L, LuaCtx *ctx, const std::string &name)
+    {
+        Device *d = ctx->cmd->topo->FindDevice(name);
+        lua_newtable(L);
+        lua_pushstring(L, name.c_str());
+        lua_setfield(L, -2, "name");
+        const char *kind = "end";
+        if(dynamic_cast<Switch *>(d))
+            kind = "switch";
+        else if(dynamic_cast<Router *>(d))
+            kind = "router";
+        lua_pushstring(L, kind);
+        lua_setfield(L, -2, "kind");
+        const uint64_t nowNs = ctx->cmd->engine ? ctx->cmd->engine->Now() : 0;
+        lua_pushboolean(L, d->IsCrashed());
+        lua_setfield(L, -2, "crashed");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.crashes));
+        lua_setfield(L, -2, "crashes");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.boots));
+        lua_setfield(L, -2, "boots");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.coldBoots));
+        lua_setfield(L, -2, "cold");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.warmBoots));
+        lua_setfield(L, -2, "warm");
+        lua_pushinteger(L, lua_Integer(d->Downtime(nowNs)));
+        lua_setfield(L, -2, "downNs");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.lastCrashAt));
+        lua_setfield(L, -2, "lastCrash");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.lastBootAt));
+        lua_setfield(L, -2, "lastBoot");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.crashDroppedFrames));
+        lua_setfield(L, -2, "crashDropFrames");
+        lua_pushinteger(L, lua_Integer(d->lifecycle.crashDroppedBytes));
+        lua_setfield(L, -2, "crashDropBytes");
+    }
+
+    int L_topo_node(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        const char *name = luaL_checkstring(L, 1);
+        if(!ctx->cmd->topo->FindDevice(name))
+        {
+            lua_pushnil(L);
+            return 1;
+        }
+        PushDeviceTable(L, ctx, name);
+        return 1;
+    }
+
+    int L_topo_flows(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        const char *name = luaL_checkstring(L, 1);
+        EndDevice *e = dynamic_cast<EndDevice *>(ctx->cmd->topo->FindDevice(name));
+        if(!e)
+            return luaL_error(L, "'%s' is not an end device", name);
+        lua_newtable(L);
+        lua_Integer i = 1;
+        for(const EndDevice::UdpFlowState &f : e->udpFlows)
+        {
+            lua_newtable(L);
+            lua_pushinteger(L, lua_Integer(f.id));
+            lua_setfield(L, -2, "id");
+            lua_pushboolean(L, f.active);
+            lua_setfield(L, -2, "active");
+            lua_pushinteger(L, lua_Integer(f.sent));
+            lua_setfield(L, -2, "sent");
+            lua_pushinteger(L, lua_Integer(f.count));
+            lua_setfield(L, -2, "count");
+            lua_pushinteger(L, lua_Integer(f.count > f.sent ? f.count - f.sent : 0));
+            lua_setfield(L, -2, "remaining");
+            lua_pushstring(L, f.dst.ToString().c_str());
+            lua_setfield(L, -2, "dst");
+            lua_pushinteger(L, lua_Integer(f.port));
+            lua_setfield(L, -2, "port");
+            lua_pushinteger(L, lua_Integer(f.size));
+            lua_setfield(L, -2, "size");
+            lua_pushinteger(L, lua_Integer(f.interval));
+            lua_setfield(L, -2, "interval");
+            lua_rawseti(L, -2, i++);
+        }
+        return 1;
+    }
+
+    void AppendLuaStrings(lua_State *L, int first, int last,
+                          std::vector<std::string> &out)
+    {
+        for(int idx = first; idx <= last; ++idx)
+        {
+            if(lua_isstring(L, idx))
+                out.push_back(lua_tostring(L, idx));
+            else if(lua_istable(L, idx))
+            {
+                lua_Integer n = luaL_len(L, idx);
+                for(lua_Integer i = 1; i <= n; ++i)
+                {
+                    lua_rawgeti(L, idx, i);
+                    if(!lua_isstring(L, -1))
+                    {
+                        lua_pop(L, 1);
+                        luaL_error(L, "target list must contain strings");
+                    }
+                    out.push_back(lua_tostring(L, -1));
+                    lua_pop(L, 1);
+                }
+            }
+            else
+                luaL_error(L, "target must be a string or table of strings");
+        }
+    }
+
+    int L_topo_group_add(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        const char *gname = luaL_checkstring(L, 1);
+        std::vector<std::string> devices;
+        AppendLuaStrings(L, 2, lua_gettop(L), devices);
+        if(std::string(gname).empty())
+            return luaL_error(L, "group name cannot be empty");
+        auto &members = ctx->cmd->topo->groups[gname];
+        for(const std::string &dev : devices)
+        {
+            if(!ctx->cmd->topo->FindDevice(dev))
+                return luaL_error(L, "unknown device '%s'", dev.c_str());
+            if(std::find(members.begin(), members.end(), dev) == members.end())
+                members.push_back(dev);
+        }
+        lua_pushinteger(L, lua_Integer(members.size()));
+        return 1;
+    }
+
+    int L_topo_group_remove(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        const char *gname = luaL_checkstring(L, 1);
+        std::vector<std::string> devices;
+        AppendLuaStrings(L, 2, lua_gettop(L), devices);
+        auto it = ctx->cmd->topo->groups.find(gname);
+        if(it == ctx->cmd->topo->groups.end())
+            return luaL_error(L, "unknown group '%s'", gname);
+        for(const std::string &dev : devices)
+            it->second.erase(std::remove(it->second.begin(), it->second.end(), dev),
+                             it->second.end());
+        if(it->second.empty())
+            ctx->cmd->topo->groups.erase(it);
+        return 0;
+    }
+
+    int L_topo_group_clear(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        const char *gname = luaL_checkstring(L, 1);
+        ctx->cmd->topo->groups.erase(gname);
+        return 0;
+    }
+
+    int L_topo_group(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        const char *gname = luaL_checkstring(L, 1);
+        auto it = ctx->cmd->topo->groups.find(gname);
+        if(it == ctx->cmd->topo->groups.end())
+        {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_newtable(L);
+        lua_Integer i = 1;
+        for(const std::string &d : it->second)
+        {
+            lua_pushstring(L, d.c_str());
+            lua_rawseti(L, -2, i++);
+        }
+        return 1;
+    }
+
+    int L_topo_groups(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        lua_newtable(L);
+        lua_Integer i = 1;
+        for(const auto &kv : ctx->cmd->topo->groups)
+        {
+            lua_pushstring(L, kv.first.c_str());
+            lua_rawseti(L, -2, i++);
+        }
+        return 1;
+    }
+
+    int L_topo_crash(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        std::vector<std::string> tokens;
+        AppendLuaStrings(L, 1, lua_gettop(L), tokens);
+        try
+        {
+            std::vector<Device *> targets =
+                ResolveDeviceTargets(*ctx->cmd->topo, tokens);
+            uint64_t now = ctx->cmd->engine->Now();
+            lua_Integer n = 0;
+            for(Device *d : targets)
+                if(d->Crash(now))
+                    ++n;
+            lua_pushinteger(L, n);
+            return 1;
+        }
+        catch(const std::exception &e)
+        {
+            return luaL_error(L, "%s", e.what());
+        }
+    }
+
+    int L_topo_recover(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        int last = lua_gettop(L);
+        std::string mode = "cold";
+        if(last >= 2 && lua_isstring(L, last))
+        {
+            std::string m = lua_tostring(L, last);
+            if(m == "cold" || m == "warm")
+            {
+                mode = m;
+                --last;
+            }
+        }
+        std::vector<std::string> tokens;
+        AppendLuaStrings(L, 1, last, tokens);
+        try
+        {
+            std::vector<Device *> targets =
+                ResolveDeviceTargets(*ctx->cmd->topo, tokens);
+            uint64_t now = ctx->cmd->engine->Now();
+            bool cold = mode != "warm";
+            lua_Integer n = 0;
+            for(Device *d : targets)
+                if(d->Boot(cold, now))
+                    ++n;
+            lua_pushinteger(L, n);
+            return 1;
+        }
+        catch(const std::exception &e)
+        {
+            return luaL_error(L, "%s", e.what());
+        }
+    }
+
+    int L_topo_port_name(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        const char *ref = luaL_checkstring(L, 1);
+        const char *name = luaL_checkstring(L, 2);
+        std::string cmd = "port-name " + std::string(ref) + " " + name;
+        try
+        {
+            RunScriptLine(*ctx->cmd, cmd);
+        }
+        catch(const std::exception &e)
+        {
+            return luaL_error(L, "%s", e.what());
+        }
+        return 0;
+    }
+
+    int L_topo_metrics(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        Topology &topo = *ctx->cmd->topo;
+        Engine &engine = *ctx->cmd->engine;
+        uint64_t rx = 0, tx = 0, portDrops = 0;
+        uint64_t linkFrames = 0, linkBytes = 0, linkDrops = 0, linkBusy = 0;
+        uint64_t qDepth = 0, qBytes = 0, qDrops = 0, redDrops = 0, ecn = 0;
+        uint64_t qServed = 0, qDelaySum = 0, qDelayMax = 0;
+        uint64_t pfcSent = 0, pfcRecv = 0;
+        uint64_t udpSinkPackets = 0, udpSinkBytes = 0;
+        uint64_t crashes = 0, boots = 0, downNs = 0, crashDropFrames = 0, crashDropBytes = 0;
+        uint64_t now = engine.Now();
+        for(const auto &kv : topo.devices)
+        {
+            const Device *d = kv.second.get();
+            crashes += d->lifecycle.crashes;
+            boots += d->lifecycle.boots;
+            downNs += d->Downtime(now);
+            crashDropFrames += d->lifecycle.crashDroppedFrames;
+            crashDropBytes += d->lifecycle.crashDroppedBytes;
+            if(const EndDevice *ed = dynamic_cast<const EndDevice *>(d))
+            {
+                udpSinkPackets += ed->udpSinkPackets;
+                udpSinkBytes += ed->udpSinkBytes;
+            }
+            for(const Port *p : d->portList)
+            {
+                rx += p->counters.rx;
+                tx += p->counters.tx;
+                portDrops += p->counters.drop;
+                if(p->link)
+                {
+                    const int side = p->link->A == p ? 0 : 1;
+                    linkFrames += p->link->frames[side];
+                    linkBytes += p->link->bytes[side];
+                    linkDrops += p->link->drops[side];
+                    linkBusy += p->link->busyTicks[side];
+                }
+                for(const Port::PortQueue &q : p->queue.list)
+                {
+                    qDepth += q.frames.size();
+                    qBytes += q.bytes;
+                    qDrops += q.drops;
+                    redDrops += q.redDrops;
+                    ecn += q.ecnMarks;
+                    qServed += q.served;
+                    qDelaySum += q.delaySum;
+                    if(q.delayMax > qDelayMax)
+                        qDelayMax = q.delayMax;
+                }
+                pfcSent += p->pfc.sent;
+                pfcRecv += p->pfc.received;
+            }
+        }
+        lua_newtable(L);
+        auto setU = [&](const char *k, uint64_t v) {
+            lua_pushinteger(L, lua_Integer(v));
+            lua_setfield(L, -2, k);
+        };
+        auto setN = [&](const char *k, double v) {
+            lua_pushnumber(L, lua_Number(v));
+            lua_setfield(L, -2, k);
+        };
+        setU("time", now);
+        setU("devices", topo.devices.size());
+        setU("links", topo.links.size());
+        setU("rxFrames", rx);
+        setU("txFrames", tx);
+        setU("portDrops", portDrops);
+        setU("linkFrames", linkFrames);
+        setU("linkBytes", linkBytes);
+        setU("linkDrops", linkDrops);
+        setU("linkBusyNs", linkBusy);
+        setN("throughputBps", now ? double(linkBytes) * 8.0e9 / double(now) : 0.0);
+        setU("queueDepthPackets", qDepth);
+        setU("queueBytes", qBytes);
+        setU("queueDrops", qDrops);
+        setU("redDrops", redDrops);
+        setU("ecnMarks", ecn);
+        setU("queueServed", qServed);
+        setN("avgQueueDelayNs", qServed ? double(qDelaySum) / double(qServed) : 0.0);
+        setU("maxQueueDelayNs", qDelayMax);
+        setU("pfcSent", pfcSent);
+        setU("pfcReceived", pfcRecv);
+        setU("udpSinkPackets", udpSinkPackets);
+        setU("udpSinkBytes", udpSinkBytes);
+        setU("nodeCrashes", crashes);
+        setU("nodeBoots", boots);
+        setU("nodeDownNs", downNs);
+        setU("crashDroppedFrames", crashDropFrames);
+        setU("crashDroppedBytes", crashDropBytes);
+        return 1;
+    }
+
     int L_now(lua_State *L)
     {
         auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
@@ -649,6 +1151,8 @@ end
     int L_run(lua_State *L)
     {
         auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        if(ctx->inCallback)
+            return luaL_error(L, "run is not allowed inside a timer callback");
         if(lua_gettop(L) >= 1 && lua_isnumber(L, 1))
         {
             lua_Number sec = lua_tonumber(L, 1);
@@ -659,6 +1163,60 @@ end
         }
         else
             ctx->cmd->engine->Run();
+        if(ctx->failed)
+            return luaL_error(L, "%s", ctx->error.c_str());
+        return 0;
+    }
+
+    int L_after(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        lua_Number sec = luaL_checknumber(L, 1);
+        luaL_checktype(L, 2, LUA_TFUNCTION);
+        uint64_t ns = 0;
+        if(!SecondsToNs(sec, ns))
+            return luaL_error(L, "after duration out of range");
+        lua_pushvalue(L, 2);
+        int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        auto state = std::make_shared<LuaTimerState>();
+        ctx->timers.push_back(state);
+        ctx->cmd->engine->ScheduleAfter(ns,
+            std::make_unique<LuaOnceEvent>(ctx, ref, state));
+        return 0;
+    }
+
+    int L_every(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        lua_Number sec = luaL_checknumber(L, 1);
+        luaL_checktype(L, 2, LUA_TFUNCTION);
+        uint64_t ns = 0;
+        if(!SecondsToNs(sec, ns) || ns == 0)
+            return luaL_error(L, "every period must be > 0");
+        uint64_t count = 0;
+        if(lua_gettop(L) >= 3 && !lua_isnil(L, 3))
+        {
+            lua_Integer n = luaL_checkinteger(L, 3);
+            if(n < 1)
+                return luaL_error(L, "every count must be >= 1");
+            count = uint64_t(n);
+        }
+        lua_pushvalue(L, 2);
+        int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        auto state = std::make_shared<LuaTimerState>();
+        ctx->timers.push_back(state);
+        ctx->cmd->engine->ScheduleAfter(ns,
+            std::make_unique<LuaRepeatEvent>(ctx, ref, state, ns, count));
+        return 0;
+    }
+
+    int L_cancel_timers(lua_State *L)
+    {
+        auto *ctx = static_cast<LuaCtx *>(lua_touserdata(L, lua_upvalueindex(1)));
+        for(auto &s : ctx->timers)
+            if(s)
+                s->alive = false;
+        ctx->timers.clear();
         return 0;
     }
 }
@@ -678,6 +1236,7 @@ bool RunLuaFile(Engine &engine, Topology &topo, const std::string &path, std::st
         err = "cannot create lua state";
         return false;
     }
+    ctx.L = L;
     OpenSafeLibs(L);
     g_luaBudget = kInstructionBudget;
     lua_sethook(L, LuaBudgetHook, LUA_MASKCOUNT, 1000);
@@ -742,11 +1301,74 @@ bool RunLuaFile(Engine &engine, Topology &topo, const std::string &path, std::st
     lua_pushlightuserdata(L, &ctx);
     lua_pushcclosure(L, L_now, 1);
     lua_setfield(L, -2, "now");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_node, 1);
+    lua_setfield(L, -2, "node");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_flows, 1);
+    lua_setfield(L, -2, "flows");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_metrics, 1);
+    lua_setfield(L, -2, "metrics");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_group_add, 1);
+    lua_setfield(L, -2, "group_add");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_group_remove, 1);
+    lua_setfield(L, -2, "group_remove");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_group_clear, 1);
+    lua_setfield(L, -2, "group_clear");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_group, 1);
+    lua_setfield(L, -2, "group");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_groups, 1);
+    lua_setfield(L, -2, "groups");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_crash, 1);
+    lua_setfield(L, -2, "crash");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_recover, 1);
+    lua_setfield(L, -2, "recover");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_recover, 1);
+    lua_setfield(L, -2, "boot");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_port_name, 1);
+    lua_setfield(L, -2, "port_name");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_after, 1);
+    lua_setfield(L, -2, "after");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_every, 1);
+    lua_setfield(L, -2, "every");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_cancel_timers, 1);
+    lua_setfield(L, -2, "cancel_timers");
     lua_setglobal(L, "topo");
 
     lua_pushlightuserdata(L, &ctx);
     lua_pushcclosure(L, L_now, 1);
     lua_setglobal(L, "now");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_crash, 1);
+    lua_setglobal(L, "crash");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_recover, 1);
+    lua_setglobal(L, "recover");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_topo_metrics, 1);
+    lua_setglobal(L, "metrics");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_after, 1);
+    lua_setglobal(L, "after");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_every, 1);
+    lua_setglobal(L, "every");
+    lua_pushlightuserdata(L, &ctx);
+    lua_pushcclosure(L, L_cancel_timers, 1);
+    lua_setglobal(L, "cancel_timers");
 
     if(luaL_dostring(L, kLabPrelude) != LUA_OK)
     {
@@ -785,10 +1407,18 @@ bool RunLuaFile(Engine &engine, Topology &topo, const std::string &path, std::st
     {
         const char *m = lua_tostring(L, -1);
         err = m ? m : "runtime error";
+        for(auto &s : ctx.timers)
+            if(s)
+                s->alive = false;
+        ctx.timers.clear();
         lua_close(L);
         return false;
     }
 
+    for(auto &s : ctx.timers)
+        if(s)
+            s->alive = false;
+    ctx.timers.clear();
     lua_close(L);
     return true;
 }

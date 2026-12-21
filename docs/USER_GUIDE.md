@@ -408,6 +408,31 @@ Lua scripts can build scenes directly instead of emitting command strings:
 Use `exec(line)` for commands not yet covered by the direct API.
 `tests/lua_api.lua` is a minimal example.
 
+Experiment control APIs:
+
+- `topo.node(name)` returns lifecycle and crash statistics (`crashed`,
+  `crashes`, `boots`, `cold`, `warm`, `downNs`, `lastCrash`, `lastBoot`,
+  `crashDropFrames`, `crashDropBytes`).
+- `topo.flows(device)` lists UDP flows; `topo.metrics()` returns the same
+  aggregate metrics as `experiment-report`, including crash/downtime fields.
+- `topo.group_add(name, ...)`, `topo.group_remove`, `topo.group_clear`,
+  `topo.group(name)`, `topo.groups()` manage device groups.
+- `topo.crash(targets)` and `topo.recover(targets [, "cold"|"warm"])`
+  immediately crash/recover selected devices and return the affected count;
+  selectors accept a string or table with device names, `@group`, globs,
+  `all`/`*`, `%` samples and `seed:<value>`.
+- `after(seconds, fn)` schedules a one-shot callback; `every(seconds, fn [,
+  count])` schedules a periodic callback. Callback receives the simulation
+  time in nanoseconds. `cancel_timers()` cancels pending callbacks.
+- `topo.port_name(ref, name)` names a port using the same `dev:index|name`
+  syntax as commands.
+
+Callbacks execute at deterministic simulation boundaries in event order and
+must not invoke `run`, `wait`, or `step` (including through `exec`). Callback
+errors abort the Lua script with an error; all pending callbacks are cancelled
+when the script exits. `tests/lua_runtime.lua` covers groups, crash/recovery
+callbacks, metrics and timer cancellation.
+
 Quick lab helpers are also available: `lab.two_hosts()`, `lab.switch_lan()`,
 `lab.ospf6()`, `lab.bgp()`, `lab.nat()`, `lab.vlan()`, `lab.vrrp()`, `lab.reset()`, and `lab.list()`. They build ready-to-run nodes
 and return the created names; see `tests/lua_lab.lua`.

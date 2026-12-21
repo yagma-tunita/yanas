@@ -4243,6 +4243,24 @@ Conventions:
 
 ---
 
+## Phase 255 — Lua runtime experiment API (2026-12-21)
+
+- Extended the Lua binding with `topo.node`, `topo.flows`, `topo.metrics`,
+  device-group management (`group_add`, `group_remove`, `group_clear`, `group`,
+  `groups`), immediate batch `topo.crash`/`topo.recover` using the shared
+  deterministic selector resolver, and `topo.port_name`.
+- Added simulation-time callbacks: `after(seconds, fn)`,
+  `every(seconds, fn [, count])`, `cancel_timers()` (also under `topo`).
+  Callbacks receive simulation time in nanoseconds, run in engine event order,
+  and use cancellable shared state so pending timers become no-ops when the
+  script exits. Calling `run`/`wait`/`step` from a callback is rejected;
+  callback errors propagate as Lua script errors and halt the run.
+- Metrics and device lifecycle fields are exposed as Lua tables; aggregate
+  metrics match `experiment-report`. Added `tests/lua_runtime.lua`.
+- Sandbox, 50M instruction budget and 4 MiB script limit are unchanged.
+
+---
+
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.

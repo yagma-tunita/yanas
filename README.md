@@ -1200,10 +1200,26 @@ the live topology plus the command escape hatch:
 | `topo.device(name)` | table with `kind` and per-port `mac/ip/prefix/...` |
 | `topo.routes(router)` | array of `{dst, next, direct, bgp, ...}` |
 | `topo.bgp(router)` | AS, router ID, path/RIB counts, selected prefixes |
-| `topo.now()` | current logical time |
+| `topo.now()` | current logical time in nanoseconds |
+| `topo.node(name)` | lifecycle table: `crashed`, `crashes`, `boots`, `cold`, `warm`, `downNs`, `lastCrash`, `lastBoot`, `crashDrop*` |
+| `topo.flows(device)` | array of UDP flow tables (`id`, `active`, `sent`, `count`, `remaining`, `dst`, `port`, ...) |
+| `topo.metrics()` | aggregate experiment metrics (throughput, drops, queue, ECN/PFC, UDP sink, crashes/downtime) |
+| `topo.group_add(name, ...)` / `group_remove` / `group_clear` | manage device groups used by batch operations |
+| `topo.group(name)` / `topo.groups()` | members of one group / sorted group names |
+| `topo.crash(targets)` | immediately crash one or many devices; returns the count |
+| `topo.recover(targets [, "cold"|"warm"])` | recover crashed devices; returns the count |
+| `topo.boot` | alias of `topo.recover` |
+| `topo.port_name(ref, name)` | name a port (`ref` is `dev:index` or `dev:name`) |
+| `after(seconds, fn)` / `topo.after` | run `fn(nowNs)` once at a relative simulation time |
+| `every(seconds, fn [, count])` / `topo.every` | run `fn(nowNs)` periodically; `count` omitted = until `cancel_timers()` |
+| `cancel_timers()` / `topo.cancel_timers` | cancel all pending script callbacks |
 | `run([seconds])` | drain events, or advance by a bounded duration |
 | `exec(line)` | run one remaining flat CLI command |
 | `log(...)` / `print(...)` | print its arguments |
+
+`crash`, `recover`, `metrics`, `after`, `every`, and `cancel_timers` are also
+available as global aliases. `targets` accepts a selector string or a table of
+strings (`"A"`, `"@group"`, `"all%50"`, `"seed:1"`, ...).
 
 Direct API example (`tests/lua_api.lua`):
 
@@ -1241,7 +1257,15 @@ run(500)
 build ready-to-run scenes; `lab.reset()` clears the current scene.
 
 Lua adds loops, variables, tables, and conditionals on top of the topology,
-which is what makes large or parameterized scenarios practical.
+which is what makes large or parameterized scenarios practical. This is also
+the scripting layer for custom experiment orchestration: device groups, batch
+crash/recovery, and deterministic simulation-time callbacks.
+
+Callbacks run at deterministic simulation order and receive the current
+simulation time in nanoseconds. They must not call `run`/`wait`/`step` (or
+`exec` those commands); the script aborts and returns an error if a callback
+fails. Pending callbacks are cancelled when the Lua script ends. Callbacks run
+only at event boundaries, never inside the per-packet forwarding path.
 
 Lua runs in a restricted sandbox by default: only the base library (minus
 `dofile`, `load`, `loadfile`, `require`), plus `string`, `table`, `math`, `utf8`,

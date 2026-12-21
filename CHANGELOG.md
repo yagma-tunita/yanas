@@ -29,6 +29,12 @@ All notable changes to yanas net are recorded here.
   schedules), refreshed from a read-only snapshot channel after commands and
   during long `run` calls; `--monitor auto|off|attach <snapshot>` with
   headless/CI auto-open suppression and manual attach fallback.
+- Lua runtime API: `topo.node`, `topo.flows`, `topo.metrics`, device groups
+  (`group_add`/`group_remove`/`group_clear`/`group`/`groups`), batch
+  `topo.crash`/`topo.recover` (global aliases `crash`/`recover`),
+  `topo.port_name`, and deterministic simulation-time callbacks
+  (`after`/`every`/`cancel_timers`). Callback errors abort the script and
+  pending callbacks cancel at script exit.
 - Documentation: command naming conventions are in `docs/COMMAND_NAMING.md`.
   YN syntax definition is moved to the 0.3 series.
 - `v0.2.1` is frozen as the hardware/performance baseline; main exposes the
