@@ -1,8 +1,0 @@
-generate leaf-spine 2 2 2
-experiment-report csv
-new
-generate fat-tree 4
-experiment-report csv
-new
-generate hypercube 3
-experiment-report csv

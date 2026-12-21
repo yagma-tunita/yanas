@@ -1,9 +1,0 @@
-generated leaf-spine: 4 switches, 4 hosts, 8 links
-time_ns,devices,links,rx_frames,tx_frames,port_drops,link_frames,link_bytes,link_drops,link_busy_ns,throughput_bps,queue_depth_packets,queue_bytes,queue_drops,red_drops,ecn_marks,queue_served,avg_queue_delay_ns,max_queue_delay_ns,pfc_sent,pfc_received,udp_sink_packets,udp_sink_bytes
-0,8,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-generated fat-tree: 20 switches, 16 hosts, 48 links
-time_ns,devices,links,rx_frames,tx_frames,port_drops,link_frames,link_bytes,link_drops,link_busy_ns,throughput_bps,queue_depth_packets,queue_bytes,queue_drops,red_drops,ecn_marks,queue_served,avg_queue_delay_ns,max_queue_delay_ns,pfc_sent,pfc_received,udp_sink_packets,udp_sink_bytes
-0,36,48,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-generated hypercube: 8 switches, 8 hosts, 20 links
-time_ns,devices,links,rx_frames,tx_frames,port_drops,link_frames,link_bytes,link_drops,link_busy_ns,throughput_bps,queue_depth_packets,queue_bytes,queue_drops,red_drops,ecn_marks,queue_served,avg_queue_delay_ns,max_queue_delay_ns,pfc_sent,pfc_received,udp_sink_packets,udp_sink_bytes
-0,16,20,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0

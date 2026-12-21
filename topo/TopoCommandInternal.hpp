@@ -115,9 +115,5 @@ uint32_t ParseBgpCommunity(const std::string &s);
 uint64_t ParseBgpRouteTarget(const std::string &s);
 Mac MakeMac(std::uint32_t id);
 void GenerateTree(Topology &topo, unsigned depth, unsigned fanout);
-void GenerateLeafSpine(Topology &topo, unsigned leaves, unsigned spines,
-                       unsigned hostsPerLeaf);
-void GenerateFatTree(Topology &topo, unsigned k);
-void GenerateHypercube(Topology &topo, unsigned dimension);
 std::pair<std::string, std::size_t> ParsePortRef(const std::string &s);
 void ParseIpPrefix(const std::string &s, Ipv4 &ip, uint8_t &prefix);

@@ -4161,18 +4161,6 @@ Conventions:
 
 ---
 
-## Phase 251 — Data-center topology generators (2026-12-21)
-
-- Extended `generate` beyond `tree` with deterministic data-center fabrics:
-  `leaf-spine|clos <leaves> <spines> [hosts]` (full bipartite leaf-spine with
-  host /24 per leaf), `fat-tree <k>` (even k 2..20: core, aggregation, edge,
-  hosts per edge, standard k-port switch wiring), and `hypercube <dim>`
-  (dim 1..6: 2^dim switches, dimension edges, one host per switch).
-- All generators enforce device/link caps (3000 devices, 20000 links) and
-  emit switch/host/link counts; `tests/generate_dc` covers the three fabrics.
-
----
-
 ## Deferred work — terminal UX and Lua (2026-11-29)
 
 - The current terminal interaction is not considered user-friendly enough.
