@@ -19,8 +19,9 @@ All notable changes to yanas net are recorded here.
   names; named ports (`device:name`) resolve in all port-referencing commands
   and persist in scenes; `port-name`, `group`, `describe`, `show` object forms
   and `validate` alias added.
-- Documentation: command naming conventions and the draft YN syntax are in
-  `docs/COMMAND_NAMING.md` and `docs/YN_SYNTAX.md`.
+- Documentation: command naming conventions are in `docs/COMMAND_NAMING.md`.
+  YN syntax definition is explicitly deferred until the later file-format
+  stage.
 - `v0.2.1` is frozen as the hardware/performance baseline; main exposes the
   0.2.1 version folder.
 

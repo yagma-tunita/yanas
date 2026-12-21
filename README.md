@@ -799,7 +799,7 @@ docker run --rm -v "$PWD:/work" yanas-net examples/01_two_hosts.txt
 A composite GitHub Action is available at `.github/actions/ysn`; see
 `docs/DOCKER.md`. Release images are published to GHCR on `v*` tags.
 
-Positioning and comparisons: `docs/WHY.md`. Command naming conventions and the draft YN syntax are in `docs/COMMAND_NAMING.md` and `docs/YN_SYNTAX.md`. Support options: `SUPPORT.md`.
+Positioning and comparisons: `docs/WHY.md`. Command naming conventions are in `docs/COMMAND_NAMING.md`. Support options: `SUPPORT.md`.
 
 Or with CMake presets (CTest runs unit tests; scenario suite on Unix):
 

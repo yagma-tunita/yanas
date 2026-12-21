@@ -4174,10 +4174,11 @@ Conventions:
 
 ---
 
-## Phase 252 — Command UX, named objects and YN draft (2026-12-21)
+## Phase 252 — Command UX and named objects (2026-12-21)
 
-- Added `docs/COMMAND_NAMING.md` and `docs/YN_SYNTAX.md` as the Stage 1
-  command and model-file design drafts; no parser change is implied by YN yet.
+- Added `docs/COMMAND_NAMING.md` as the Stage 1 command naming draft.
+  YN syntax definition was initially drafted and then explicitly deferred by
+  user request; no YN parser or file-format commitment is part of 0.2.
 - Command dispatch accepts space-separated forms by joining up to four leading
   words with hyphens when no exact command exists, so `add device`,
   `set link`, `port queue`, `port sched`, `queue status` and similar forms work
