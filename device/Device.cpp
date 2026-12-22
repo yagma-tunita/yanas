@@ -55,16 +55,18 @@ bool Device::Crash(uint64_t now)
             continue;
         p->ipFragments.clear();
         p->ip6Fragments.clear();
+        uint64_t portBytes = 0;
         for(Port::PortQueue &q : p->queue.list)
         {
             const uint64_t bytes = q.bytes;
             lifecycle.crashDroppedFrames += q.frames.size();
             lifecycle.crashDroppedBytes += bytes;
+            portBytes += bytes;
             q.frames.clear();
             q.bytes = 0;
-            if(bytes)
-                ReleaseBuffer(bytes);
         }
+        if(portBytes)
+            ReleaseBuffer(portBytes);
         p->queue.drainPending = false;
         for(std::size_t i = 0; i < 8; ++i)
         {

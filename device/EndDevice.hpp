@@ -76,6 +76,7 @@ struct EndDevice : Device
         bool active = false;
     };
     std::vector<UdpFlowState> udpFlows;
+    std::unordered_map<uint64_t, std::size_t> udpFlowIndex;
     uint64_t nextUdpFlowId = 1;
     uint64_t udpFlowGen = 0;
     bool snmpPending = false;

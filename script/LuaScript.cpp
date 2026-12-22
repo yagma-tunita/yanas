@@ -873,14 +873,13 @@ end
         AppendLuaStrings(L, 2, lua_gettop(L), devices);
         if(std::string(gname).empty())
             return luaL_error(L, "group name cannot be empty");
-        auto &members = ctx->cmd->topo->groups[gname];
         for(const std::string &dev : devices)
-        {
             if(ctx->cmd->topo->devices.find(dev) == ctx->cmd->topo->devices.end())
                 return luaL_error(L, "unknown device '%s'", dev.c_str());
+        auto &members = ctx->cmd->topo->groups[gname];
+        for(const std::string &dev : devices)
             if(std::find(members.begin(), members.end(), dev) == members.end())
                 members.push_back(dev);
-        }
         lua_pushinteger(L, lua_Integer(members.size()));
         return 1;
     }

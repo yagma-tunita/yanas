@@ -261,6 +261,7 @@ void EndDevice::OnColdBoot(uint64_t)
     traceActive = false;
     traceActive6 = false;
     udpFlows.clear();
+    udpFlowIndex.clear();
     ++udpFlowGen;
     for(TcpConnection &conn : tcpConns)
         conn.Abort();
@@ -1085,6 +1086,7 @@ uint64_t EndDevice::StartUdpFlow(Ipv4 dst, uint16_t port, uint32_t count,
     flow.interval = interval;
     flow.active = count > 0 && scheduler != nullptr;
     const uint64_t id = flow.id;
+    udpFlowIndex[id] = udpFlows.size();
     udpFlows.push_back(flow);
     if(udpFlows.back().active)
         scheduler->ScheduleAfter(0,
@@ -1097,6 +1099,7 @@ void EndDevice::StopUdpFlow()
     for(UdpFlowState &f : udpFlows)
         f.active = false;
     udpFlows.clear();
+    udpFlowIndex.clear();
     ++udpFlowGen;
 }
 
@@ -1104,27 +1107,25 @@ void EndDevice::OnUdpFlowTick(uint64_t id, uint64_t gen)
 {
     if(gen != udpFlowGen || IsCrashed())
         return;
-    for(UdpFlowState &f : udpFlows)
+    auto it = udpFlowIndex.find(id);
+    if(it == udpFlowIndex.end() || it->second >= udpFlows.size())
+        return;
+    UdpFlowState &f = udpFlows[it->second];
+    if(!f.active || f.sent >= f.count)
     {
-        if(f.id != id)
-            continue;
-        if(!f.active || f.sent >= f.count)
-        {
-            f.active = false;
-            return;
-        }
-        std::string payload(f.size, char('a' + (f.sent % 26)));
-        SendUdp(f.dst, f.port, payload, 40000);
-        ++f.sent;
-        if(f.sent >= f.count)
-        {
-            f.active = false;
-            return;
-        }
-        scheduler->ScheduleAfter(f.interval,
-            std::make_unique<UdpFlowEvent>(this, id, gen));
+        f.active = false;
         return;
     }
+    std::string payload(f.size, char('a' + (f.sent % 26)));
+    SendUdp(f.dst, f.port, payload, 40000);
+    ++f.sent;
+    if(f.sent >= f.count)
+    {
+        f.active = false;
+        return;
+    }
+    scheduler->ScheduleAfter(f.interval,
+        std::make_unique<UdpFlowEvent>(this, id, gen));
 }
 
 void EndDevice::SetTcpEcho(bool on, uint16_t port)

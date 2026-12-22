@@ -400,18 +400,22 @@ namespace
     {
         if (t.size() != 2)
             throw std::invalid_argument("describe <device|dev:idx>");
-        auto findPeer = [&topo](const Port *p) -> std::string {
+        std::map<const Port *, std::string> portRefs;
+        for (const auto &kv : topo.devices)
+            for (std::size_t i = 0; i < kv.second->portList.size(); ++i)
+            {
+                const Port *p = kv.second->portList[i];
+                portRefs[p] = kv.first + ":" + (p->name.empty()
+                    ? std::to_string(i) : p->name);
+            }
+        auto findPeer = [&portRefs](const Port *p) -> std::string {
             if (!p || !p->link)
                 return "none";
             Port *other = p->link->Other(const_cast<Port *>(p));
             if (!other)
                 return "none";
-            for (const auto &kv : topo.devices)
-                for (std::size_t i = 0; i < kv.second->portList.size(); ++i)
-                    if (kv.second->portList[i] == other)
-                        return kv.first + ":" + (other->name.empty()
-                            ? std::to_string(i) : other->name);
-            return "none";
+            auto it = portRefs.find(other);
+            return it == portRefs.end() ? "none" : it->second;
         };
         auto describePort = [&](const std::string &dev, std::size_t idx, Port *p) {
             std::cout << "port " << dev << ":" << idx;

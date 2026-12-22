@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 #include <filesystem>
+#include <unordered_map>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -432,6 +433,19 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
     if(!out)
         return false;
     ExperimentMetrics metrics = CollectExperimentMetrics(topo, engine);
+    std::unordered_map<const Port *, std::string> portRefs;
+    for(const auto &kv : topo.devices)
+    {
+        const Device *d = kv.second.get();
+        for(std::size_t i = 0; i < d->portList.size(); ++i)
+        {
+            const Port *p = d->portList[i];
+            std::string ref = kv.first + ":" + std::to_string(i);
+            if(!p->name.empty())
+                ref += "(" + p->name + ")";
+            portRefs[p] = std::move(ref);
+        }
+    }
 
     out << "V|1\n";
     out << "T|" << engine.Now() << "\n";
@@ -463,14 +477,9 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
                 Port *other = p->link->Other(const_cast<Port *>(p));
                 if(other)
                 {
-                    for(const auto &pkv : topo.devices)
-                        for(std::size_t oi = 0; oi < pkv.second->portList.size(); ++oi)
-                            if(pkv.second->portList[oi] == other)
-                            {
-                                peer = pkv.first + ":" + std::to_string(oi);
-                                if(!other->name.empty())
-                                    peer += "(" + other->name + ")";
-                            }
+                    auto pit = portRefs.find(other);
+                    if(pit != portRefs.end())
+                        peer = pit->second;
                 }
             }
             uint64_t qDepth = 0, qBytes = 0, qDrops = 0, red = 0, ecn = 0;
