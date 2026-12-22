@@ -432,8 +432,12 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if(!out)
         return false;
-    ExperimentMetrics metrics = CollectExperimentMetrics(topo, engine);
+    ExperimentMetrics metrics;
+    metrics.time = engine.Now();
+    metrics.devices = topo.devices.size();
+    metrics.links = topo.links.size();
     std::unordered_map<const Port *, std::string> portRefs;
+    portRefs.reserve(topo.ports.size() * 2 + 1);
     for(const auto &kv : topo.devices)
     {
         const Device *d = kv.second.get();
@@ -448,7 +452,7 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
     }
 
     out << "V|1\n";
-    out << "T|" << engine.Now() << "\n";
+    out << "T|" << metrics.time << "\n";
     for(const auto &kv : topo.devices)
     {
         const Device *d = kv.second.get();
@@ -459,7 +463,15 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
             tx += p->counters.tx;
             drops += p->counters.drop;
         }
-        const uint64_t down = d->Downtime(engine.Now());
+        const uint64_t down = d->Downtime(metrics.time);
+        metrics.rxFrames += rx;
+        metrics.txFrames += tx;
+        metrics.portDrops += drops;
+        metrics.nodeCrashes += d->lifecycle.crashes;
+        metrics.nodeBoots += d->lifecycle.boots;
+        metrics.nodeDownNs += down;
+        metrics.crashDroppedFrames += d->lifecycle.crashDroppedFrames;
+        metrics.crashDroppedBytes += d->lifecycle.crashDroppedBytes;
         out << "D|" << Sanitize(kv.first) << "|" << KindOf(d) << "|"
             << (d->IsCrashed() ? "crashed" : "up") << "|"
             << d->lifecycle.crashes << "|" << d->lifecycle.boots << "|"
@@ -468,6 +480,11 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
             << d->lifecycle.crashDroppedBytes << "|"
             << rx << "|" << tx << "|" << drops << "\n";
         const EndDevice *ed = dynamic_cast<const EndDevice *>(d);
+        if(ed)
+        {
+            metrics.udpSinkPackets += ed->udpSinkPackets;
+            metrics.udpSinkBytes += ed->udpSinkBytes;
+        }
         for(std::size_t pi = 0; pi < d->portList.size(); ++pi)
         {
             const Port *p = d->portList[pi];
@@ -497,6 +514,21 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
                     << (q.served ? q.delaySum / q.served : 0) << "|"
                     << q.delayMax << "\n";
             }
+            metrics.queueDepthPackets += qDepth;
+            metrics.queueBytes += qBytes;
+            metrics.queueDrops += qDrops;
+            metrics.redDrops += red;
+            metrics.ecnMarks += ecn;
+            metrics.pfcSent += p->pfc.sent;
+            metrics.pfcReceived += p->pfc.received;
+            if(p->link)
+            {
+                const int side = p->link->A == p ? 0 : 1;
+                metrics.linkFrames += p->link->frames[side];
+                metrics.linkBytes += p->link->bytes[side];
+                metrics.linkDrops += p->link->drops[side];
+                metrics.linkBusyNs += p->link->busyTicks[side];
+            }
             out << "P|" << Sanitize(kv.first) << "|" << pi << "|"
                 << (p->name.empty() ? "-" : Sanitize(p->name)) << "|"
                 << (p->fault.down ? "down" : p->fault.deviceDown ? "device-down" : "up")
@@ -523,6 +555,8 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
         out << "X|" << Sanitize(f.kind) << "|" << Sanitize(f.action) << "|"
             << f.at << "|" << Sanitize(f.target) << "|" << Sanitize(f.mode) << "|"
             << f.recoverAfter << "|" << f.period << "|" << f.count << "\n";
+    if(metrics.time)
+        metrics.throughputBps = double(metrics.linkBytes) * 8.0e9 / double(metrics.time);
     out << "M|throughputBps|" << metrics.throughputBps << "\n"
         << "M|rxFrames|" << metrics.rxFrames << "\n"
         << "M|txFrames|" << metrics.txFrames << "\n"

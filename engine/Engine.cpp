@@ -34,13 +34,23 @@ void Engine::RunUntil(uint64_t time)
     stopped = false;
     halted = false;
     const bool hasStop = bool(shouldStop);
+    if(!progress)
+    {
+        while(!queue.Empty() && (queue.Top()->time <= time))
+        {
+            if(halted) break;
+            if(hasStop && shouldStop()) { stopped = true; break; }
+            Step();
+        }
+        return;
+    }
     uint64_t progressTicks = 0;
     while(!queue.Empty() && (queue.Top()->time <= time))
     {
         if(halted) break;
         if(hasStop && shouldStop()) { stopped = true; break; }
         Step();
-        if(progress && ((++progressTicks & 0x3FFFu) == 0))
+        if((++progressTicks & 0x3FFFu) == 0)
             progress();
     }
 }
