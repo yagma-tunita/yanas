@@ -2,8 +2,11 @@
 
 All notable changes to yanas net are recorded here.
 
-## 0.2.2 ? 2026-12-21
+## 0.2.2 — 2026-12-21
 
+- Project consolidation: this simulator is the `sim` component of the
+  **yanas** project (formerly `yanas net`); from 0.3 it is a standalone
+  component and DCN/YN work moves to the separate `dcn` module.
 - Scope cleanup: fixed topology generators (`leaf-spine`/`clos`, `fat-tree`,
   `hypercube`) and `traffic-matrix` moved to the 0.3 model archive; 0.2 keeps
   only generic primitives and experiment infrastructure.

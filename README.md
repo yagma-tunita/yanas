@@ -1,8 +1,9 @@
-# yanas net DCN
+# yanas sim (formerly yanas net)
 
-<img src="docs/logo.svg" alt="yanas net DCN" width="72" align="left">
+<img src="docs/logo.svg" alt="yanas sim" width="72" align="left">
 
-**yanas net** is an engineering-grade deterministic C++17 network simulator for
+**yanas sim** (formerly **yanas net**) is an engineering-grade deterministic
+C++17 network simulator for
 Layer-2/Layer-3 analysis, validation and engineering scenarios: IPv4 subnets,
 Ethernet frames, ARP, VLAN/802.1Q, MAC-learning switches, spanning tree (STP and
 RSTP with 802.1w proposal/agreement), static routing, and ICMP. It is a **terminal-only,
@@ -11,10 +12,13 @@ and bundled Lua, all on a deterministic engine. (Former GUI/web front ends and t
 are archived under `legacy/`.)
 It is free software under the GNU GPL v3.0 or later.
 
-> **0.2.2 release.** This branch contains the stabilized simulator-foundation
-> release that finalizes the 0.2.x line. The 0.1.0 beta release remains
-> available at `release/0.1.0` and tag `v0.1.0-beta`; fixed DCN models and YN
-> syntax are reserved for the 0.3 line.
+> **yanas 0.2.2 — `sim` component.** This tree is the former **yanas net**
+> simulator, now the standalone **`sim`** component of the **yanas** project.
+> Starting with 0.3, `sim` is a separate component under `yanas` (dependent
+> direction `dcn -> sim`); DCN models and YN syntax live in `../dcn/`.
+> The 0.1.0 beta release remains available at `release/0.1.0` and tag
+> `v0.1.0-beta`; fixed DCN models and YN syntax are reserved for the 0.3
+> line.
 
 **Download:** [yanas net 0.1.0 beta — Windows setup, portable packages, source,
 and checksums](https://github.com/yagma-tunita/yanas-net-dcn/releases/latest)

@@ -1,8 +1,12 @@
-# yanas net 0.2.2
+# yanas sim 0.2.2 (formerly yanas net)
 
 The 0.2.2 release stabilizes the 0.2.x simulator-foundation line and closes the
 hardware, runtime-control, observability and scripting work before the 0.3
-data-center model series.
+data-center model series. It is also the final 0.2.x line historically known as
+**yanas net**: starting with 0.3 this module is maintained as the standalone
+**`sim`** component of the **yanas** project, while DCN/YN work moves to the
+separate `dcn` module. See `../RELEASE_NOTES.md` for the project-level 0.2.2
+release notes.
 
 ## Highlights
 
