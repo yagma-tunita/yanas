@@ -21,7 +21,7 @@ It is free software under the GNU GPL v3.0 or later.
 > line.
 
 **Download:** [yanas net 0.1.0 beta — Windows setup, portable packages, source,
-and checksums](https://github.com/yagma-tunita/yanas-net-dcn/releases/latest)
+and checksums](https://github.com/yagma-tunita/yanas/releases/latest)
 
 ### Version branches
 
