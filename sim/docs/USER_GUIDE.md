@@ -709,6 +709,17 @@ already serialising when a link bounced is not delivered afterwards. Queue and
 link counters still include frames that were legitimately sent before the
 lifecycle change.
 
+Removing objects is also lifecycle-aware. Devices, ports and TCP connections
+own a lifetime token; delayed events check it before running, and the engine
+drops stale events without invoking them. A pending fault schedule ends when
+its target port or any device in a multi-target crash is removed. Removing a
+port clears dependent switch forwarding/membership state and the owning device's
+LLDP entries for that port. STP timers retain a port identity rather than an
+array index, so later topology changes cannot retarget them. `remove-port`,
+`remove-device` and `new` are therefore safe while timers and frames are in
+flight. Removed devices and ports are kept until `new`/topology reset, so `state`
+no longer shows them but their storage is reclaimed at reset.
+
 Links carry two independent paths. `set-link PC1:0 delay 2ms a` changes only
 PC1→peer and `... b` changes only peer→PC1; the same optional direction works
 for `rate`, `loss`, `dup`, `jitter`, `ber` and `clear`. With the direction

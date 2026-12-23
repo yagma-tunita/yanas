@@ -17,7 +17,10 @@ namespace
         Router *router;
         uint64_t gen;
 
-        RaEvent(Router *r, uint64_t g) : router(r), gen(g) {}
+        RaEvent(Router *r, uint64_t g) : router(r), gen(g)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override { router->RaTick(gen); }
         const char *Name() const override { return "ra"; }

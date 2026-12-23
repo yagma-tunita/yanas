@@ -27,7 +27,10 @@ namespace
         EndDevice *dev;
         uint64_t gen;
 
-        DnsRetryEvent(EndDevice *d, uint64_t g) : dev(d), gen(g) {}
+        DnsRetryEvent(EndDevice *d, uint64_t g) : dev(d), gen(g)
+        {
+            guard = d->life;
+        }
 
         void Execute(Engine &) override { dev->OnDnsTimeout(gen); }
         const char *Name() const override { return "dns-retry"; }
@@ -40,7 +43,10 @@ namespace
         uint64_t gen;
 
         DnsSecondaryEvent(EndDevice *d, std::string z, uint64_t g)
-            : dev(d), zone(std::move(z)), gen(g) {}
+            : dev(d), zone(std::move(z)), gen(g)
+        {
+            guard = d->life;
+        }
 
         void Execute(Engine &) override { dev->OnDnsSecondaryTimer(zone, gen); }
         const char *Name() const override { return "dns-secondary"; }

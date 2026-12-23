@@ -423,6 +423,7 @@ struct EndDevice : Device
     bool traceActive6 = false;
 
     void OnFrame(Port *port, const FramePtr &frame) override;
+    void OnPortRemoved(Port *port, std::size_t index) override;
     void OnColdBoot(uint64_t now) override;
     void OnWarmBoot(uint64_t now) override;
     bool FragmentIpv6AtEgress() const override { return true; }

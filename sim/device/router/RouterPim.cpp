@@ -20,7 +20,10 @@ namespace
     {
         Router *router;
         uint64_t gen;
-        PimTickEvent(Router *r, uint64_t g) : router(r), gen(g) {}
+        PimTickEvent(Router *r, uint64_t g) : router(r), gen(g)
+        {
+            guard = r->life;
+        }
         void Execute(Engine &) override { router->PimTick(gen); }
         const char *Name() const override { return "pim-tick"; }
     };

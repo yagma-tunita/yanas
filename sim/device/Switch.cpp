@@ -14,6 +14,7 @@
 #include <iostream>
 #include <cstddef>
 #include <set>
+#include <algorithm>
 
 namespace
 {
@@ -53,19 +54,22 @@ namespace
     struct StpStateEvent : Event
     {
         Switch *sw;
-        std::size_t idx;
+        Port *port;
         int phase;
 
-        StpStateEvent(Switch *s, std::size_t i, int p) : sw(s), idx(i), phase(p) {}
+        StpStateEvent(Switch *s, Port *pt, int p) : sw(s), port(pt), phase(p)
+        {
+            guard = pt ? pt->life : s->life;
+        }
 
-        void Execute(Engine &) override { sw->OnStpTimer(idx, phase); }
+        void Execute(Engine &) override { sw->OnStpTimer(port, phase); }
         const char *Name() const override { return "stp-state"; }
     };
 
     struct StpHelloEvent : Event
     {
         Switch *sw;
-        explicit StpHelloEvent(Switch *s) : sw(s) {}
+        explicit StpHelloEvent(Switch *s) : sw(s) { guard = s->life; }
 
         void Execute(Engine &) override { sw->OnStpHello(); }
         const char *Name() const override { return "stp-hello"; }
@@ -74,11 +78,14 @@ namespace
     struct RstpFallbackEvent : Event
     {
         Switch *sw;
-        std::size_t idx;
+        Port *port;
 
-        RstpFallbackEvent(Switch *s, std::size_t i) : sw(s), idx(i) {}
+        RstpFallbackEvent(Switch *s, Port *p) : sw(s), port(p)
+        {
+            guard = p ? p->life : s->life;
+        }
 
-        void Execute(Engine &) override { sw->OnRstpFallback(idx); }
+        void Execute(Engine &) override { sw->OnRstpFallback(port); }
         const char *Name() const override { return "rstp-fallback"; }
     };
 
@@ -90,7 +97,10 @@ namespace
         FramePtr frame;
 
         SwitchFabricEvent(Switch *s, Port *o, uint16_t v, const FramePtr &f)
-            : sw(s), out(o), vid(v), frame(f) {}
+            : sw(s), out(o), vid(v), frame(f)
+        {
+            guard = o ? o->life : s->life;
+        }
 
         void Execute(Engine &) override { sw->EmitNow(out, vid, frame); }
         const char *Name() const override { return "switch-fabric"; }
@@ -765,7 +775,7 @@ void Switch::RecomputeStp()
                 if(scheduler && !p->stp.fallbackPending)
                 {
                     p->stp.fallbackPending = true;
-                    ScheduleRstpFallback(i);
+                    ScheduleRstpFallback(p);
                 }
                 continue;
             }
@@ -790,7 +800,7 @@ void Switch::RecomputeStp()
             }
 
             p->stp.state = StpPortState::Listening;
-            ScheduleStp(i, 1);
+            ScheduleStp(p, 1);
         }
         else
         {
@@ -805,17 +815,16 @@ void Switch::RecomputeStp()
     if(changed || tcTransition) SendBpdus();
 }
 
-void Switch::ScheduleStp(std::size_t idx, int phase)
+void Switch::ScheduleStp(Port *port, int phase)
 {
-    if(!scheduler) return;
-    scheduler->ScheduleAfter(kForwardDelay, std::make_unique<StpStateEvent>(this, idx, phase));
+    if(!scheduler || !port) return;
+    scheduler->ScheduleAfter(kForwardDelay, std::make_unique<StpStateEvent>(this, port, phase));
 }
 
-void Switch::OnStpTimer(std::size_t idx, int phase)
+void Switch::OnStpTimer(Port *port, int phase)
 {
-    if(idx >= portList.size()) return;
-
-    Port* p = portList[idx];
+    if(!port) return;
+    Port* p = port;
     bool forwardRole = (p->stp.role == StpPortRole::Root ||
                         p->stp.role == StpPortRole::Designated);
 
@@ -828,7 +837,7 @@ void Switch::OnStpTimer(std::size_t idx, int phase)
     if(phase == 1 && p->stp.state == StpPortState::Listening)
     {
         p->stp.state = StpPortState::Learning;
-        ScheduleStp(idx, 2);
+        ScheduleStp(p, 2);
     }
     else if(phase == 2 && p->stp.state == StpPortState::Learning)
     {
@@ -844,18 +853,16 @@ void Switch::MarkTopologyChange()
     stpTcUntil = now + kHello * 2;
 }
 
-void Switch::ScheduleRstpFallback(std::size_t idx)
+void Switch::ScheduleRstpFallback(Port *port)
 {
-    if(!scheduler) return;
+    if(!scheduler || !port) return;
     scheduler->ScheduleAfter(kHello * 2,
-        std::make_unique<RstpFallbackEvent>(this, idx));
+        std::make_unique<RstpFallbackEvent>(this, port));
 }
 
-void Switch::OnRstpFallback(std::size_t idx)
+void Switch::OnRstpFallback(Port *p)
 {
-    if(idx >= portList.size()) return;
-
-    Port *p = portList[idx];
+    if(!p) return;
     p->stp.fallbackPending = false;
     if(!rstp || !stpEnabled || p->stp.errDisabled)
         return;
@@ -960,6 +967,43 @@ void Switch::OnLinkDown(Port *port)
     port->stp.agreement = false;
     RecomputeStp();
     SendBpdus();
+}
+
+void Switch::OnPortRemoved(Port *port, std::size_t index)
+{
+    Device::OnPortRemoved(port, index);
+    if(!port)
+        return;
+    for(auto it = macTable.begin(); it != macTable.end(); )
+        it = it->second.port == port ? macTable.erase(it) : std::next(it);
+    if(spanSource == port) spanSource = nullptr;
+    if(spanDest == port) spanDest = nullptr;
+    dhcpTrusted.erase(port);
+    for(auto it = dhcpClientPorts.begin(); it != dhcpClientPorts.end(); )
+        it = it->second == port ? dhcpClientPorts.erase(it) : std::next(it);
+    for(auto it = dhcpBindings.begin(); it != dhcpBindings.end(); )
+        it = it->second.port == port ? dhcpBindings.erase(it) : std::next(it);
+    for(auto it = igmpMembers.begin(); it != igmpMembers.end(); )
+    {
+        it->second.erase(port);
+        it = it->second.empty() ? igmpMembers.erase(it) : std::next(it);
+    }
+    for(auto it = mldMembers.begin(); it != mldMembers.end(); )
+    {
+        it->second.erase(port);
+        it = it->second.empty() ? mldMembers.erase(it) : std::next(it);
+    }
+    // STP timers are indexed by portList position.  Keep the saved root
+    // position pointing at the same port, or clear it when the root went away.
+    if(stpRootPort == int(index))
+        stpRootPort = -1;
+    else if(stpRootPort > int(index))
+        --stpRootPort;
+    if(stpEnabled)
+    {
+        RecomputeStp();
+        SendBpdus();
+    }
 }
 
 void Switch::OnLinkUp(Port *port)

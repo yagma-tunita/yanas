@@ -49,9 +49,26 @@ void Topology::SetEngine(Engine *e)
 
 void Topology::Clear()
 {
+    for(auto &f : faults)
+        if(f.cancel)
+            f.cancel->cancelled = true;
     links.clear();
-    ports.clear();
+    for(auto &kv : devices)
+        if(kv.second && kv.second->life)
+            kv.second->life->Kill();
+    for(auto &d : retiredDevices)
+        if(d && d->life)
+            d->life->Kill();
+    for(auto &p : ports)
+        if(p && p->life)
+            p->life->Kill();
+    for(auto &p : retiredPorts)
+        if(p && p->life)
+            p->life->Kill();
     devices.clear();
+    retiredDevices.clear();
+    ports.clear();
+    retiredPorts.clear();
     deviceIndex.clear();
     faults.clear();
     groups.clear();
@@ -71,6 +88,13 @@ namespace
                 if(other) other->Detach(l);
                 p->Detach(l);
                 it = links.erase(it);
+                // Removing a link is a link-down for both endpoints, just
+                // like Link::SetUp(false).  This lets STP, LACP, VRRP and
+                // LLDP purge state before the owning port/device disappears.
+                if(other && other->owner)
+                    other->owner->OnLinkDown(other);
+                if(p->owner)
+                    p->owner->OnLinkDown(p);
             }
             else
             {
@@ -79,12 +103,14 @@ namespace
         }
     }
 
-    void ErasePort(std::vector<std::unique_ptr<Port>> &ports, Port *p)
+    void RetirePort(std::vector<std::unique_ptr<Port>> &ports,
+                    std::vector<std::unique_ptr<Port>> &retired, Port *p)
     {
         for(auto it = ports.begin(); it != ports.end(); ++it)
         {
             if(it->get() == p)
             {
+                retired.push_back(std::move(*it));
                 ports.erase(it);
                 return;
             }
@@ -101,7 +127,10 @@ void Topology::RemovePort(const std::string &device, std::size_t idx)
     Port *p = d->portList[idx];
     DetachLinksFor(links, p);
     d->portList.erase(d->portList.begin() + idx);
-    ErasePort(ports, p);
+    d->OnPortRemoved(p, idx);
+    if(p->life)
+        p->life->Kill();
+    RetirePort(ports, retiredPorts, p);
 
     if(Router *r = dynamic_cast<Router *>(d))
         r->RebuildConnected();
@@ -115,10 +144,20 @@ void Topology::RemoveDevice(const std::string &name)
     for(Port *p : owned)
     {
         DetachLinksFor(links, p);
-        ErasePort(ports, p);
+        if(p->life)
+            p->life->Kill();
     }
+    if(d->life)
+        d->life->Kill();
+    for(Port *p : owned)
+        RetirePort(ports, retiredPorts, p);
     d->portList.clear();
-    devices.erase(name);
+    auto it = devices.find(name);
+    if(it != devices.end())
+    {
+        retiredDevices.push_back(std::move(it->second));
+        devices.erase(it);
+    }
     deviceIndex.erase(name);
     for(auto git = groups.begin(); git != groups.end(); )
     {

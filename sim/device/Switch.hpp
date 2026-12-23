@@ -96,6 +96,7 @@ struct Switch : Device
     }
     void OnLinkUp(Port* port) override;
     void OnLinkDown(Port* port) override;
+    void OnPortRemoved(Port* port, std::size_t index) override;
     void Emit(Port* out, uint16_t vid, const FramePtr &frame);
     void EmitNow(Port* out, uint16_t vid, const FramePtr &frame);
     void Flood(Port* except, uint16_t vlan, const FramePtr &frame);
@@ -112,10 +113,10 @@ struct Switch : Device
     void OnStpHello();
     uint16_t StpPortId(Port* port) const;
     Mac ComputeBridgeMac() const;
-    void ScheduleStp(std::size_t idx, int phase);
-    void OnStpTimer(std::size_t idx, int phase);
-    void ScheduleRstpFallback(std::size_t idx);
-    void OnRstpFallback(std::size_t idx);
+    void ScheduleStp(Port *port, int phase);
+    void OnStpTimer(Port *port, int phase);
+    void ScheduleRstpFallback(Port *port);
+    void OnRstpFallback(Port *port);
     void MarkTopologyChange();
     void PrintStp() const;
 

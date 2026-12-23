@@ -20,6 +20,17 @@ All notable changes to yanas net are recorded here.
   into a compile-time error.
 - RED/GRED byte-weighted average queue depth is updated on each arrival rather
   than once per drain, fixing drops and ECN marking after bursts.
+- Cooperative lifecycle tokens for delayed work: devices, ports and TCP
+  connections own a `LifeToken`, and ping/ARP/LLDP/UDP/TCP, queue-drain, LACP,
+  STP/RSTP, routing-protocol and fault timers carry it as a guard. The engine
+  discards guarded events before running them and refuses to enqueue work for a
+  dead owner. Multi-target crash/recovery schedules use a composite token that
+  dies when any target is removed. `remove-port`, `remove-device` and topology
+  reset also purge switch caches for removed ports and the owning device's
+  LLDP neighbor entries for them; STP timers hold the port identity instead of
+  a `portList` index. `LifeToken.hpp`
+  is the shared primitive, and unit tests cover stale timers, composite kills,
+  port removal, device replacement and topology reset under ASan/UBSan.
 
 ## 0.2.2 — 2026-12-21
 

@@ -1372,6 +1372,14 @@ serialization is the larger of the link and NIC serialization.
   schedule one or repeating batch crashes; `fault clear` cancels pending
   crash/recovery events. `node status` and `experiment-report` expose crash
   counters and downtime.
+- Delayed events are lifetime-guarded. Devices, ports and TCP connections own
+  a `LifeToken`; queued callbacks that refer to them become no-ops as soon as
+  the owner is removed or kept by topology reset. Removing a port or device
+  also clears switch MAC/IGMP/MLD/DHCP state for removed ports and the owning
+  device's LLDP entries for them, and cancels multi-target fault schedules when
+  any target disappears. Removed devices and ports remain allocated until
+  `new`/topology reset so existing protocol caches stay memory-safe; their
+  tokens are already dead.
 - `set-port <dev:idx> mtbf <seconds> [mttr <seconds>]` adds a random failure
   process: an exponential inter-arrival time is sampled from a fixed-seed RNG,
   the port goes down and, with MTTR configured, comes back and resamples.

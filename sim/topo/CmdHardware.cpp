@@ -475,6 +475,11 @@ namespace
         std::vector<Device *> targets = ResolveDeviceTargets(topo, targetTokens);
         Engine *eng = topo.engine;
         auto cancel = std::make_shared<FaultCancel>();
+        auto aggregate = std::make_shared<LifeToken>();
+        cancel->guard = aggregate;
+        for(Device *d : targets)
+            if(d && d->life)
+                d->life->AddDependent(aggregate);
         bool cold = mode != "warm";
         std::function<void()> crashFn = [targets, recoverAfter, cold, cancel, eng]() {
             uint64_t now = eng->Now();
@@ -652,13 +657,17 @@ namespace
     if (!topo.engine)
         throw std::invalid_argument("fault injection needs an engine");
 
-    auto makeAction = [&topo](const std::string &target, bool down) -> std::function<void()> {
+    auto makeAction = [&topo](const std::string &target, bool down,
+                              const std::shared_ptr<FaultCancel> &cancel)
+        -> std::function<void()> {
         if (target.find(':') != std::string::npos)
         {
             auto r = ParsePortRef(topo, target);
             Port *p = topo.FindPort(r.first, r.second);
             if (!p)
                 throw std::invalid_argument("unknown port");
+            if (cancel)
+                cancel->guard = p->life;
             return [p, down]() {
                 p->SetPortDown(down);
                 if (down) ++p->fault.injected;
@@ -667,6 +676,8 @@ namespace
         Device *d = topo.FindDevice(target);
         if (!d)
             throw std::invalid_argument("unknown device");
+        if (cancel)
+            cancel->guard = d->life;
         return [d, down]() {
             for (Port *p : d->portList)
             {
@@ -692,7 +703,7 @@ namespace
         }
         bool down = t[4] == "down";
         auto cancel = std::make_shared<FaultCancel>();
-        std::function<void()> fn = makeAction(t[3], down);
+        std::function<void()> fn = makeAction(t[3], down, cancel);
         Topology::FaultSpec spec;
         spec.kind = "every";
         spec.at = topo.engine->Now();
@@ -720,6 +731,7 @@ namespace
         if (!ParseSecondsOrSuffixed(t[4], upTicks) || upTicks == 0)
             throw std::invalid_argument("fault flap <dev:idx> <down> <up>");
         auto cancel = std::make_shared<FaultCancel>();
+        cancel->guard = p->life;
         Topology::FaultSpec spec;
         spec.kind = "flap";
         spec.at = topo.engine->Now() + upTicks;
@@ -741,12 +753,13 @@ namespace
     if (!ParseSecondsOrSuffixed(t[2], delay))
         throw std::invalid_argument("fault at <time> ...");
     bool down = t[4] == "down";
-    std::function<void()> fn = makeAction(t[3], down);
+    auto cancel = std::make_shared<FaultCancel>();
+    std::function<void()> fn = makeAction(t[3], down, cancel);
     Topology::FaultSpec spec;
     spec.at = topo.engine->Now() + delay;
     spec.target = t[3];
     spec.action = t[4];
-    spec.cancel = std::make_shared<FaultCancel>();
+    spec.cancel = cancel;
     topo.engine->ScheduleAt(spec.at,
         std::make_unique<FaultOnceEvent>(std::move(fn), spec.cancel));
     topo.faults.push_back(spec);

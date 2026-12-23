@@ -12,6 +12,7 @@
 #include "../core/Ipv4Subnet.hpp"
 #include "../core/Mac.hpp"
 #include "../core/TimeUnits.hpp"
+#include "../engine/LifeToken.hpp"
 
 struct Engine;
 struct Device;
@@ -25,6 +26,10 @@ struct Event;
 struct FaultCancel
 {
     bool cancelled = false;
+    // Shared by every event in one fault injection.  Multi-target crashes use
+    // one composite token that depends on every affected device, so removing
+    // any participant cancels the surviving scheduled actions as well.
+    LifeTokenPtr guard;
 };
 
 struct Topology
@@ -52,6 +57,13 @@ struct Topology
     std::map<std::string, std::unique_ptr<Device>> devices;
     std::unordered_map<std::string, Device *> deviceIndex;
     std::vector<std::unique_ptr<Port>> ports;
+    // Objects removed from a live topology stay allocated until Clear/reset.
+    // Delayed frames and protocol timers may still mention their addresses;
+    // their lifetime tokens are already dead, so queued work is skipped.  This
+    // keeps removal safe for every protocol cache, including caches added by
+    // future features, without paying a full topology scan per deletion.
+    std::vector<std::unique_ptr<Port>> retiredPorts;
+    std::vector<std::unique_ptr<Device>> retiredDevices;
     std::vector<std::unique_ptr<Link>> links;
     std::vector<FaultSpec> faults;
     std::map<std::string, std::vector<std::string>> groups;

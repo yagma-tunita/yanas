@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <memory>
+#include "LifeToken.hpp"
 
 struct Engine;
 
@@ -10,6 +12,10 @@ struct Event
     uint64_t time = 0;
     uint64_t seq = 0;
     bool cancelled = false;
+    // Delayed events capture the lifetime of the object they will call into.
+    // A null guard is valid for short-lived infrastructure events that own
+    // all of the state they touch.
+    LifeTokenPtr guard;
 
     Event() = default;
     Event(const Event&) = delete;
@@ -18,6 +24,7 @@ struct Event
     virtual ~Event() = default;
     virtual void Execute(Engine & engine) = 0;
     virtual const char* Name()const;
+    bool Stale() const { return guard && !guard->Alive(); }
 
     // Every event object — including every derived event created through
     // std::make_unique — allocates from the process-wide event slab, so a

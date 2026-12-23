@@ -23,6 +23,7 @@ FrameDelivery::FrameDelivery(Port *to, FramePtr frame)
 {
     if(to != nullptr)
     {
+        guard = to->life;
         ingressEpoch = to->ingressEpoch;
         deviceEpoch = to->owner ? to->owner->lifecycle.epoch : 0;
     }

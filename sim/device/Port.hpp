@@ -14,6 +14,7 @@
 #include <vector>
 #include <deque>
 #include <string>
+#include "../engine/LifeToken.hpp"
 
 struct Link;
 struct Device;
@@ -349,6 +350,9 @@ struct Port
 
     Link *link = nullptr;
     Device *owner = nullptr;
+    // Kept alive by queued delivery/queue/fault events after this port is
+    // removed; they check the token instead of dereferencing a freed Port.
+    LifeTokenPtr life = std::make_shared<LifeToken>();
     // Bumped on attach/detach and whenever the port's ingress state changes.
     // In-flight deliveries remember this value so a frame cannot cross a
     // disconnect, link bounce, crash, or recovery.
@@ -384,5 +388,6 @@ struct Port
     void InvalidateIngress() { ++ingressEpoch; }
 
     Port() = default;
+    ~Port();
     Port(Mac mac, Device *owner, Ipv4 newip, uint8_t prefix, Link *l);
 };

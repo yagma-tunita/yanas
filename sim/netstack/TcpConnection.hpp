@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <functional>
+#include "../engine/LifeToken.hpp"
 
 struct Scheduler;
 
@@ -83,6 +84,9 @@ struct TcpConnection
     std::function<void()> onReset;
     std::function<void()> onKeepaliveTimeout;
     Scheduler *scheduler = nullptr;
+    // Retained by timer events until they are popped, including after a
+    // connection leaves EndDevice::tcpConns.
+    LifeTokenPtr life = std::make_shared<LifeToken>();
 
     bool keepaliveEnabled = false;
     uint64_t keepIdle = Seconds(300);
@@ -198,4 +202,5 @@ struct TcpConnection
     void DrainOoo();
     void Deliver(const std::vector<uint8_t> &data);
     void EnterTimeWait();
+    ~TcpConnection();
 };

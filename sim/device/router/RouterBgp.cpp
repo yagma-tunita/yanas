@@ -23,7 +23,10 @@ namespace
 
         BgpKeepaliveEvent(Router *r, Router::BgpSession *s,
                           uint64_t rg, uint64_t kg)
-            : router(r), session(s), routerGen(rg), keepGen(kg) {}
+            : router(r), session(s), routerGen(rg), keepGen(kg)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override
         {
@@ -43,7 +46,10 @@ namespace
 
         BgpReconnectEvent(Router *r, Router::BgpSession *s,
                           uint64_t rg, uint64_t cg)
-            : router(r), session(s), routerGen(rg), reconnectGen(cg) {}
+            : router(r), session(s), routerGen(rg), reconnectGen(cg)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override
         {
@@ -756,4 +762,3 @@ void Router::HandleBgpTcp(Port *port, const IpPacket &pkt, const Mac &srcMac)
         }
     }
 }
-

@@ -1,4 +1,10 @@
 #include "TcpConnection.hpp"
+
+TcpConnection::~TcpConnection()
+{
+    if(life)
+        life->Kill();
+}
 #include "../engine/Scheduler.hpp"
 #include "../engine/Event.hpp"
 #include <memory>
@@ -12,7 +18,10 @@ namespace
     {
         TcpConnection *conn;
         uint64_t gen;
-        RtoEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g) {}
+        RtoEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g)
+        {
+            guard = c->life;
+        }
         void Execute(Engine &) override { conn->OnRtoEvent(gen); }
         const char *Name() const override { return "tcp-rto"; }
     };
@@ -21,7 +30,10 @@ namespace
     {
         TcpConnection *conn;
         uint64_t gen;
-        TwEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g) {}
+        TwEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g)
+        {
+            guard = c->life;
+        }
         void Execute(Engine &) override { conn->OnTwEvent(gen); }
         const char *Name() const override { return "tcp-timewait"; }
     };
@@ -30,7 +42,10 @@ namespace
     {
         TcpConnection *conn;
         uint64_t gen;
-        KeepaliveEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g) {}
+        KeepaliveEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g)
+        {
+            guard = c->life;
+        }
         void Execute(Engine &) override { conn->OnKeepaliveEvent(gen); }
         const char *Name() const override { return "tcp-keepalive"; }
     };
@@ -39,7 +54,10 @@ namespace
     {
         TcpConnection *conn;
         uint64_t gen;
-        DelayedAckEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g) {}
+        DelayedAckEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g)
+        {
+            guard = c->life;
+        }
         void Execute(Engine &) override { conn->OnDelayedAckEvent(gen); }
         const char *Name() const override { return "tcp-delayed-ack"; }
     };
@@ -48,7 +66,10 @@ namespace
     {
         TcpConnection *conn;
         uint64_t gen;
-        TlpEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g) {}
+        TlpEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g)
+        {
+            guard = c->life;
+        }
         void Execute(Engine &) override { conn->OnTlpEvent(gen); }
         const char *Name() const override { return "tcp-tlp"; }
     };
@@ -57,7 +78,10 @@ namespace
     {
         TcpConnection *conn;
         uint64_t gen;
-        PacingEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g) {}
+        PacingEvent(TcpConnection *c, uint64_t g) : conn(c), gen(g)
+        {
+            guard = c->life;
+        }
         void Execute(Engine &) override { conn->OnPacingEvent(gen); }
         const char *Name() const override { return "tcp-pacing"; }
     };

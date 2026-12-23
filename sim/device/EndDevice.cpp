@@ -188,7 +188,10 @@ namespace
         EndDevice *dev;
         uint16_t seq;
 
-        PingTimeoutEvent(EndDevice *d, uint16_t s) : dev(d), seq(s) {}
+        PingTimeoutEvent(EndDevice *d, uint16_t s) : dev(d), seq(s)
+        {
+            guard = d->life;
+        }
 
         void Execute(Engine &) override { dev->OnPingTimeout(seq); }
         const char *Name() const override { return "ping-timeout"; }
@@ -199,7 +202,10 @@ namespace
         EndDevice *dev;
         uint16_t seq;
 
-        Ping6TimeoutEvent(EndDevice *d, uint16_t s) : dev(d), seq(s) {}
+        Ping6TimeoutEvent(EndDevice *d, uint16_t s) : dev(d), seq(s)
+        {
+            guard = d->life;
+        }
 
         void Execute(Engine &) override { dev->OnPing6Timeout(seq); }
         const char *Name() const override { return "ping6-timeout"; }
@@ -208,7 +214,7 @@ namespace
     struct TraceNextEvent : Event
     {
         EndDevice *dev;
-        explicit TraceNextEvent(EndDevice *d) : dev(d) {}
+        explicit TraceNextEvent(EndDevice *d) : dev(d) { guard = d->life; }
 
         void Execute(Engine &) override { dev->AdvanceTrace(); }
         const char *Name() const override { return "trace-next"; }
@@ -217,7 +223,7 @@ namespace
     struct Trace6NextEvent : Event
     {
         EndDevice *dev;
-        explicit Trace6NextEvent(EndDevice *d) : dev(d) {}
+        explicit Trace6NextEvent(EndDevice *d) : dev(d) { guard = d->life; }
 
         void Execute(Engine &) override { dev->AdvanceTrace6(); }
         const char *Name() const override { return "trace6-next"; }
@@ -228,7 +234,10 @@ namespace
         EndDevice *dev;
         uint64_t gen;
 
-        DhcpTimerEvent(EndDevice *d, uint64_t g) : dev(d), gen(g) {}
+        DhcpTimerEvent(EndDevice *d, uint64_t g) : dev(d), gen(g)
+        {
+            guard = d->life;
+        }
 
         void Execute(Engine &) override { dev->OnDhcpTimer(gen); }
         const char *Name() const override { return "dhcp-timer"; }
@@ -241,7 +250,10 @@ namespace
         uint64_t gen;
 
         UdpFlowEvent(EndDevice *d, uint64_t i, uint64_t g)
-            : dev(d), id(i), gen(g) {}
+            : dev(d), id(i), gen(g)
+        {
+            guard = d->life;
+        }
 
         void Execute(Engine &) override { dev->OnUdpFlowTick(id, gen); }
         const char *Name() const override { return "udp-flow"; }
@@ -1155,6 +1167,8 @@ TcpConnection &EndDevice::NewTcpConnection()
 {
     tcpConns.emplace_back();
     TcpConnection &c = tcpConns.back();
+    if(life && c.life)
+        life->AddDependent(c.life);
     TcpConnection *cp = &c;
     c.SetScheduler(scheduler);
     c.congestion = tcpCongestion;
@@ -1175,6 +1189,33 @@ TcpConnection &EndDevice::NewTcpConnection()
     c.onKeepaliveTimeout = []() { std::cout << "tcp: keepalive timeout\n"; };
     c.SetKeepalive(tcpKeepalive, tcpKeepIdle, tcpKeepInterval, tcpKeepCount);
     return c;
+}
+
+void EndDevice::OnPortRemoved(Port *port, std::size_t index)
+{
+    Device::OnPortRemoved(port, index);
+    if(!port)
+        return;
+    pendingPings.erase(
+        std::remove_if(pendingPings.begin(), pendingPings.end(),
+                       [port](const PendingPing &p) { return p.egress == port; }),
+        pendingPings.end());
+    for(auto it = pendingPing6.begin(); it != pendingPing6.end(); )
+    {
+        auto &waiting = it->second;
+        waiting.erase(
+            std::remove_if(waiting.begin(), waiting.end(),
+                           [port](const PendingPing6 &p) { return p.egress == port; }),
+            waiting.end());
+        it = waiting.empty() ? pendingPing6.erase(it) : std::next(it);
+    }
+    if(dhcpClientPort == port)
+    {
+        dhcpClientPort = nullptr;
+        dhcpClientActive = false;
+        dhcpState = 0;
+        ++dhcpTimerGen;
+    }
 }
 
 uint16_t EndDevice::AllocateTcpLocalPort()

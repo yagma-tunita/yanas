@@ -20,7 +20,10 @@ namespace
     {
         Port *port;
         uint64_t gen;
-        PortQueueEvent(Port *p, uint64_t g) : port(p), gen(g) {}
+        PortQueueEvent(Port *p, uint64_t g) : port(p), gen(g)
+        {
+            guard = p->life;
+        }
         void Execute(Engine &) override { port->DrainQueue(gen); }
         const char *Name() const override { return "port-queue"; }
     };
@@ -29,7 +32,10 @@ namespace
     {
         Port *port;
         uint64_t gen;
-        FaultFailEvent(Port *p, uint64_t g) : port(p), gen(g) {}
+        FaultFailEvent(Port *p, uint64_t g) : port(p), gen(g)
+        {
+            guard = p->life;
+        }
         void Execute(Engine &) override { port->OnFaultFail(gen); }
         const char *Name() const override { return "port-fault"; }
     };
@@ -38,7 +44,10 @@ namespace
     {
         Port *port;
         uint64_t gen;
-        FaultRecoverEvent(Port *p, uint64_t g) : port(p), gen(g) {}
+        FaultRecoverEvent(Port *p, uint64_t g) : port(p), gen(g)
+        {
+            guard = p->life;
+        }
         void Execute(Engine &) override { port->OnFaultRecover(gen); }
         const char *Name() const override { return "port-recover"; }
     };
@@ -884,4 +893,10 @@ Port::Port(Mac mac, Device *owner, Ipv4 newip, uint8_t prefix, Link *l)
 {
     SetIp(newip, prefix);
     Attach(l);
+}
+
+Port::~Port()
+{
+    if(life)
+        life->Kill();
 }

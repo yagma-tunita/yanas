@@ -4261,6 +4261,41 @@ Conventions:
 
 ---
 
+## Phase 258 — Delayed-work lifetime tokens and safe topology removal (2026-12-23)
+
+- Added cooperative `engine/LifeToken.hpp`: devices, ports and TCP connections
+  own a `LifeTokenPtr`; delayed events carry the token as `Event::guard`, and
+  `Engine::Step` pops stale guarded work before `Execute`. `Engine::ScheduleAt`
+  refuses to enqueue an already-stale event. Fault schedules share a token, and
+  multi-target `fault crash` creates an aggregate token that dies when any
+  target device is removed. Connection/subscriber timers (including delayed
+  ACK, RTO, TIME-WAIT, keepalive, TLP and pacing events) and routing/STP/LACP
+  protocol timers are guarded as well.
+- `Topology::RemovePort` now notifies the owning device (`OnPortRemoved`),
+  cancels a fault, retires the port, and notifies both endpoints with
+  `OnLinkDown`. Switch removal cleanup purges MAC-table entries, SPAN, DHCP
+  trust/bindings, IGMP/MLD memberships and keeps `stpRootPort` consistent;
+  `Device::OnPortRemoved` drops LLDP entries for the removed port.
+  `RemoveDevice` retires its ports and device, kills tokens and removes group
+  references. `Topology::Clear` kills live and retired tokens, clears faults and
+  releases the retired objects. Retired ports/devices stay allocated until
+  reset so arbitrary protocol caches remain memory-safe without a full scan.
+- STP/RSTP force and fallback timers now capture `Port *` (and the port's life
+  token) instead of a `portList` index, so a port removal cannot retarget a
+  pending timer to a different port.
+- Added unit coverage `TestLifetimeGuards` and `TestRemovalDropsPendingWork`
+  for stale events after kill, duplicate registration, cascade kills, device
+  removal with pending ping/LLDP/fault work, port removal, multi-target crash
+  cancellation, re-adding a same-named device, and `Topology::Clear`.
+- Validation: sanitizer unit suite 2724 passed / 0 failed; Linux parallel
+  scenario suite 269 PASS / 0 FAIL; Windows build `win/build.ps1` (rc 0) and
+  Windows scenario suite 247 PASS / 0 FAIL; golden suite 4/4 state and 4/4
+  trace; `tests/perf.sh` gate passes (10.3M events/s on the final noisy WSL
+  run, much lower than the 17.7–18.7M seen earlier in the same session but far
+  above the 200k floor; a clean baseline build measured 12.2–13.6M interleaved).
+
+---
+
 ## Phase 257 — Hardware and lifecycle hardening (2026-12-23)
 
 - Made link parameters genuinely directional. Each `LinkPath` (A→B, B→A) has

@@ -24,7 +24,10 @@ namespace
         Router *router;
         uint64_t gen;
 
-        RipEvent(Router *r, uint64_t g) : router(r), gen(g) {}
+        RipEvent(Router *r, uint64_t g) : router(r), gen(g)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override { router->RipTick(gen); }
         const char *Name() const override { return "rip-tick"; }
@@ -35,7 +38,10 @@ namespace
         Router *router;
         uint64_t gen;
 
-        RipTriggerEvent(Router *r, uint64_t g) : router(r), gen(g) {}
+        RipTriggerEvent(Router *r, uint64_t g) : router(r), gen(g)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override { router->RipTriggerTick(gen); }
         const char *Name() const override { return "rip-trigger"; }
@@ -125,6 +131,20 @@ void Router::RebuildConnected()
     RebuildConnected6();
     BgpSelect();
     RebuildVrfTables();
+}
+
+void Router::OnPortRemoved(Port *port, std::size_t index)
+{
+    Device::OnPortRemoved(port, index);
+    vrrpGroups.erase(
+        std::remove_if(vrrpGroups.begin(), vrrpGroups.end(),
+                       [port](const VrrpGroup &g) { return g.port == port; }),
+        vrrpGroups.end());
+    vrrp6Groups.erase(
+        std::remove_if(vrrp6Groups.begin(), vrrp6Groups.end(),
+                       [port](const Vrrp6Group &g) { return g.port == port; }),
+        vrrp6Groups.end());
+    raEnabled.erase(port);
 }
 
 void Router::RebuildConnected6()

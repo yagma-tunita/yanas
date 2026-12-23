@@ -16,7 +16,10 @@ namespace
         Switch *sw;
         uint64_t gen;
 
-        LacpTickEvent(Switch *s, uint64_t g) : sw(s), gen(g) {}
+        LacpTickEvent(Switch *s, uint64_t g) : sw(s), gen(g)
+        {
+            guard = s->life;
+        }
 
         void Execute(Engine &) override { sw->LacpTick(gen); }
         const char *Name() const override { return "lacp"; }

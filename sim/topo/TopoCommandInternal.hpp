@@ -42,7 +42,10 @@ struct FaultOnceEvent : Event
     std::function<void()> fn;
     std::shared_ptr<FaultCancel> cancel;
     FaultOnceEvent(std::function<void()> f, std::shared_ptr<FaultCancel> c)
-        : fn(std::move(f)), cancel(std::move(c)) {}
+        : fn(std::move(f)), cancel(std::move(c))
+    {
+        guard = cancel ? cancel->guard : nullptr;
+    }
     void Execute(Engine &) override
     {
         if(!cancel->cancelled && fn)
@@ -59,7 +62,10 @@ struct FaultRepeatEvent : Event
     uint64_t remaining = 0;
     FaultRepeatEvent(std::function<void()> f, std::shared_ptr<FaultCancel> c,
                      uint64_t per, uint64_t count)
-        : fn(std::move(f)), cancel(std::move(c)), period(per), remaining(count) {}
+        : fn(std::move(f)), cancel(std::move(c)), period(per), remaining(count)
+    {
+        guard = cancel ? cancel->guard : nullptr;
+    }
     void Execute(Engine &e) override
     {
         if(cancel->cancelled)
@@ -86,7 +92,10 @@ struct FaultFlapEvent : Event
     FaultFlapEvent(Port *p, std::shared_ptr<FaultCancel> c, uint64_t down,
                    uint64_t up, bool nextDown = true)
         : port(p), cancel(std::move(c)), downTicks(down), upTicks(up),
-          goingDown(nextDown) {}
+          goingDown(nextDown)
+    {
+        guard = p ? p->life : (cancel ? cancel->guard : nullptr);
+    }
     void Execute(Engine &e) override
     {
         if(cancel->cancelled || !port)

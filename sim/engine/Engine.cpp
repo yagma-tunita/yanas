@@ -3,7 +3,8 @@
 
 bool Engine::Step()
 {
-    while(!queue.Empty() && queue.Top()->cancelled)
+    while(!queue.Empty() &&
+          (queue.Top()->cancelled || queue.Top()->Stale()))
         queue.Pop();
     if(queue.Empty()) return false;
 
@@ -64,6 +65,8 @@ void Engine::Reset()
 
 void Engine::ScheduleAt(uint64_t time, std::unique_ptr<Event> ev)
 {
+    if(ev->Stale())
+        return;
     if(maxEvents > 0 && queue.Size() >= maxEvents)
     {
         halted = true;
@@ -84,5 +87,4 @@ void Engine::TapFrame(uint64_t time, const EthernetFrame &frame)
 {
     if(frameTap) frameTap(time, frame);
 }
-
 

@@ -772,6 +772,7 @@ struct Router : Device
     static Mac VrrpVirtualMac(uint8_t vrid);
     void OnLinkUp(Port *port) override;
     void OnLinkDown(Port *port) override;
+    void OnPortRemoved(Port *port, std::size_t index) override;
 
     void StartRa();
     void RaTick(uint64_t gen);

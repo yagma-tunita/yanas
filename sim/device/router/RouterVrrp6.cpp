@@ -20,7 +20,10 @@ namespace
         Router *router;
         uint64_t gen;
 
-        Vrrp6TickEvent(Router *r, uint64_t g) : router(r), gen(g) {}
+        Vrrp6TickEvent(Router *r, uint64_t g) : router(r), gen(g)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override { router->Vrrp6Tick(gen); }
         const char *Name() const override { return "vrrp6"; }

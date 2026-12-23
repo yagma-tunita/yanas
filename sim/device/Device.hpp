@@ -4,6 +4,7 @@
 #include <string>
 #include <cstdint>
 #include "../core/EthernetFrame.hpp"
+#include "../engine/LifeToken.hpp"
 
 struct Port;
 struct Clock;
@@ -40,6 +41,9 @@ struct Device
         uint64_t epoch = 0;
     };
 
+    // Guards every delayed callback that refers to this device.  Derived
+    // owners (ports and TCP connections) register as dependents.
+    LifeTokenPtr life = std::make_shared<LifeToken>();
     std::vector<Port*> portList;
     Lifecycle lifecycle;
     Clock *clock = nullptr;
@@ -80,6 +84,10 @@ struct Device
 
     virtual void OnLinkUp(Port *) {}
     virtual void OnLinkDown(Port *) {}
+    // Called after portList has erased the port and before the Port object is
+    // moved to Topology's retirement area.  Surviving devices use this to
+    // drop caches that refer to the old index/port.
+    virtual void OnPortRemoved(Port *port, std::size_t index);
     bool IsCrashed() const { return lifecycle.crashed; }
     bool Crash(uint64_t now);
     bool Boot(bool cold, uint64_t now);
@@ -95,5 +103,5 @@ struct Device
     virtual uint16_t PathMtuIpv6(const Ipv6 &) const { return 0; }
 
     virtual void OnFrame(Port *port, const FramePtr &frame) = 0;
-    virtual ~Device() = default;
+    virtual ~Device();
 };

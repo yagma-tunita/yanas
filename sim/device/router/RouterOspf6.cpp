@@ -21,7 +21,10 @@ namespace
         Router *router;
         uint64_t gen;
 
-        Ospf6HelloEvent(Router *r, uint64_t g) : router(r), gen(g) {}
+        Ospf6HelloEvent(Router *r, uint64_t g) : router(r), gen(g)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override { router->Ospf6Tick(gen); }
         const char *Name() const override { return "ospf6-hello"; }

@@ -910,6 +910,123 @@ static void TestEventPooling() {
   CHECK(EventStats::HeapAllocations() == beforeHeap);
 }
 
+static void TestLifetimeGuards() {
+  struct GuardedEvent : Event {
+    int *runs;
+    GuardedEvent(int *r, LifeTokenPtr g) : runs(r) { guard = std::move(g); }
+    void Execute(Engine &) override { ++*runs; }
+    const char *Name() const override { return "guarded"; }
+  };
+
+  Engine e;
+  int runs = 0;
+  auto owner = std::make_shared<LifeToken>();
+  e.ScheduleAt(10, std::make_unique<GuardedEvent>(&runs, owner));
+  owner->Kill();
+  e.RunUntil(Seconds(100));
+  CHECK(runs == 0);
+  CHECK(e.queue.Empty());
+  CHECK(!owner->Alive());
+
+  // A stale event must not even enter the queue, otherwise a long-running
+  // script could hit its event cap by scheduling work for dead objects.
+  e.ScheduleAt(5, std::make_unique<GuardedEvent>(&runs, owner));
+  CHECK(e.queue.Empty());
+  CHECK(!e.halted);
+
+  // Killing a parent kills its dependents, but not vice versa.
+  auto parent = std::make_shared<LifeToken>();
+  auto child = std::make_shared<LifeToken>();
+  parent->AddDependent(child);
+  parent->Kill();
+  CHECK(!child->Alive());
+  auto liveParent = std::make_shared<LifeToken>();
+  auto liveChild = std::make_shared<LifeToken>();
+  liveParent->AddDependent(liveChild);
+  liveChild->Kill();
+  CHECK(liveParent->Alive());
+
+  // Registering a dependent with an already-dead token must kill it at once.
+  auto late = std::make_shared<LifeToken>();
+  owner->AddDependent(late);
+  CHECK(!late->Alive());
+}
+
+static void TestRemovalDropsPendingWork() {
+  Engine e;
+  Topology t;
+  t.SetEngine(&e);
+  CommandContext ctx;
+  ctx.engine = &e;
+  ctx.topo = &t;
+  ctx.quiet = true;
+  auto run = [&](const std::string &cmd) {
+    Capture([&]() { RunScriptLine(ctx, cmd); });
+  };
+
+  run("add-device A end");
+  run("add-device B end");
+  run("add-port A aa:aa:aa:aa:00:01 10.0.0.1/24");
+  run("add-port B aa:aa:aa:aa:00:02 10.0.0.2/24");
+  run("connect A:0 B:0");
+  run("set-gateway A 10.0.0.2");
+  run("lldp A on");
+  run("ping A 10.0.0.2");
+  run("fault at 10s A:0 down");
+  run("run 1ms");
+  Port *oldPort = t.FindPort("A", 0);
+  CHECK(oldPort != nullptr);
+  run("remove-device A");
+  CHECK(t.devices.count("A") == 0);
+  CHECK(t.FindDevice("B") != nullptr);
+  CHECK(oldPort->life && !oldPort->life->Alive());
+  run("run 20s");
+  CHECK(t.FindPort("B", 0) != nullptr);
+  CHECK(e.queue.Empty());
+
+  // The same device name can be added again without old events touching the
+  // new object, and clearing a topology invalidates all remaining timers.
+  run("add-device A end");
+  run("add-port A aa:aa:aa:aa:00:03 10.0.0.3/24");
+  run("fault every 1s A:0 down 5");
+  run("run 1ms");
+  Port *newPort = t.FindPort("A", 0);
+  CHECK(newPort != nullptr && newPort != oldPort);
+  LifeTokenPtr newLife = newPort->life;
+  run("new");
+  CHECK(t.devices.empty());
+  CHECK(t.ports.empty());
+  CHECK(t.links.empty());
+  CHECK(newLife && !newLife->Alive());
+  run("run 10s");
+  CHECK(e.queue.Empty());
+
+  // A multi-device crash/recovery event must become stale when any one of its
+  // targets is removed, and a port fault must die with its port.
+  e.Reset();
+  run("add-device P end");
+  run("add-device Q end");
+  run("add-port P aa:aa:aa:aa:00:11 10.0.0.11/24");
+  run("add-port Q aa:aa:aa:aa:00:12 10.0.0.12/24");
+  run("fault every 1s P:0 down 5");
+  run("run 1ms");
+  run("remove-port P:0");
+  CHECK(t.ports.size() == 1);
+  CHECK(t.FindDevice("P") != nullptr);
+  run("run 5s");
+  CHECK(e.queue.Empty());
+  CHECK(!t.FindDevice("P")->IsCrashed());
+  CHECK(!t.FindDevice("Q")->IsCrashed());
+
+  run("fault crash at 10s P Q recover 5s");
+  run("run 1ms");
+  run("remove-device P");
+  CHECK(t.devices.count("P") == 0);
+  run("run 30s");
+  CHECK(e.queue.Empty());
+  CHECK(!t.FindDevice("Q")->IsCrashed());
+}
+
 void RunEngineTests()
 {
   TestTopologyCaps();
@@ -918,6 +1035,8 @@ void RunEngineTests()
   TestEventPooling();
   TestEngineBasics();
   TestEventQueueOrder();
+  TestLifetimeGuards();
+  TestRemovalDropsPendingWork();
   TestTopologyBuilder();
   TestPcapCaps();
   TestJsonRoundTrip();

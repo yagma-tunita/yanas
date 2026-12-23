@@ -28,16 +28,32 @@ namespace
         Device *dev;
         uint64_t gen;
 
-        LldpEvent(Device *d, uint64_t g) : dev(d), gen(g) {}
+        LldpEvent(Device *d, uint64_t g) : dev(d), gen(g) { guard = d->life; }
 
         void Execute(Engine &) override { dev->LldpTick(gen); }
         const char *Name() const override { return "lldp"; }
     };
 }
 
+Device::~Device()
+{
+    if(life)
+        life->Kill();
+}
+
 void Device::AddPort(Port *p)
 {
     portList.push_back(p);
+    if(p && p->life && life)
+        life->AddDependent(p->life);
+}
+
+void Device::OnPortRemoved(Port *p, std::size_t)
+{
+    lldpNeighbors.erase(
+        std::remove_if(lldpNeighbors.begin(), lldpNeighbors.end(),
+                       [p](const LldpNeighbor &n) { return n.port == p; }),
+        lldpNeighbors.end());
 }
 
 bool Device::Crash(uint64_t now)

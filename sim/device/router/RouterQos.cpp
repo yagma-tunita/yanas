@@ -12,7 +12,10 @@ namespace
         Router *router;
         uint64_t gen;
 
-        QosEvent(Router *r, uint64_t g) : router(r), gen(g) {}
+        QosEvent(Router *r, uint64_t g) : router(r), gen(g)
+        {
+            guard = r->life;
+        }
 
         void Execute(Engine &) override { router->QosTick(gen); }
         const char *Name() const override { return "qos-shape"; }
