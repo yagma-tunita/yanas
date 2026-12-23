@@ -653,8 +653,9 @@ Reference of the new commands:
 
 | Command | Effect |
 | --- | --- |
-| `set-link <dev:idx> rate <bps\|10g\|25g\|100g\|400g>` | link rate; wire serialization uses preamble/header/tag/FCS |
-| `set-link <dev:idx> ber <rate>` | bit error rate 0..1e-2 per link; bad frames drop as `fcs` (`clear` resets) |
+| `set-link <dev:idx> delay\|rate\|loss\|dup\|jitter\|ber <value> [a\|b]` | per-link impairment; optional direction is `a` (local→peer) or `b` (peer→local), omitted = both |
+| `set-link <dev:idx> rate <bps\|10g\|25g\|100g\|400g> [a\|b]` | link rate per direction; wire serialization uses preamble/header/tag/FCS |
+| `set-link <dev:idx> ber <rate> [a\|b]` | bit error rate 0..1e-2 per direction; bad frames drop as `fcs` (`clear [a\|b]` resets) |
 | `link-stats [<dev:idx>]` | per link and direction: `util=% frames= bytes= drops= busy=` |
 | `port-queue <dev:idx> on <bytes> [packets] [mgmt tail-drop\|red\|wred\|red-gentle\|wred-gentle] [ecn <bytes>] [ecn-mode threshold\|red-prob]` | queue 0 (service rate = link rate) |
 | `port-queue <dev:idx> prio <q> on ...` | priority queue `q` (0..7) |
@@ -698,6 +699,24 @@ pings, UDP flows, TCP connection state, DNS cache, router protocol sessions and
 dynamic routes; static addressing/configuration is retained. Link/port
 availability commands remain available for failure tests that should not reset
 node state.
+
+Each port, queue and link has a lifecycle generation. Down/up, crash/boot and
+link bounce advance that generation, so an event or frame captured from the
+previous incarnation is ignored even if its timestamp falls in the new
+incarnation. In particular, a stale queue-drain event cannot serve frames of
+the new queue or release the shared switch buffer twice, and a frame that was
+already serialising when a link bounced is not delivered afterwards. Queue and
+link counters still include frames that were legitimately sent before the
+lifecycle change.
+
+Links carry two independent paths. `set-link PC1:0 delay 2ms a` changes only
+PC1→peer and `... b` changes only peer→PC1; the same optional direction works
+for `rate`, `loss`, `dup`, `jitter`, `ber` and `clear`. With the direction
+omitted, the command updates both paths as before. `links` shows the A→B / B→A
+rate/delay pair when they differ, while `describe` and `link-stats` show the
+selected local port's view. JSON scenes and saved state persist the two paths
+as `aToB` / `bToA`; the typed experiment spec exposes the same fields as
+`aToB` / `bToA` (delay, rate, loss, dup, jitter, ber).
 
 Targets are resolved deterministically and may be a device name, a group
 (`@group` or `group:<name>`), a wildcard (`H*`), `all`/`*`, or a `%` sample

@@ -345,9 +345,9 @@ void Switch::Emit(Port *out, uint16_t vid, const FramePtr &frame)
     if(fabricDelay > 0 || fabricSpeedup > 0.0)
     {
         uint64_t now = scheduler ? scheduler->Now() : 0;
-        if(fabricSpeedup > 0.0 && out && out->link && out->link->rateBps > 0)
+        if(fabricSpeedup > 0.0 && out && out->link && out->link->RateFrom(out) > 0)
         {
-            uint64_t rate = uint64_t(fabricSpeedup * double(out->link->rateBps));
+            uint64_t rate = uint64_t(fabricSpeedup * double(out->link->RateFrom(out)));
             if(rate == 0)
                 rate = 1;
             uint64_t bytes = uint64_t(8) + 14 + frame->payload.size() +

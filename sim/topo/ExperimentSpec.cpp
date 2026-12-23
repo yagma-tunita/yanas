@@ -1,4 +1,5 @@
 #include "ExperimentSpec.hpp"
+#include <iomanip>
 #include <map>
 #include <sstream>
 
@@ -35,10 +36,69 @@ void AppendTopologyCommands(const ExperimentSpec &spec,
     {
         const std::string aRef = l.aDevice + ":" + std::to_string(l.aPort);
         const std::string bRef = l.bDevice + ":" + std::to_string(l.bPort);
+        const LinkPathSpec ab = l.hasDirections
+            ? l.aToB : LinkPathSpec{ l.delay, l.rateBps, 0.0, 0.0, 0, 0.0 };
+        const LinkPathSpec ba = l.hasDirections
+            ? l.bToA : LinkPathSpec{ l.delay, l.rateBps, 0.0, 0.0, 0, 0.0 };
         cmds.push_back("connect " + aRef + " " + bRef + " " +
-                       std::to_string(l.delay) + "ns");
-        if(l.rateBps != 10000000000ull)
-            cmds.push_back("set-link " + aRef + " rate " + std::to_string(l.rateBps));
+                       std::to_string(ab.delay) + "ns");
+        if(ba.delay != ab.delay)
+            cmds.push_back("set-link " + aRef + " delay " +
+                           std::to_string(ba.delay) + "ns b");
+
+        auto number = [](double value) {
+            std::ostringstream out;
+            out << std::setprecision(12) << value;
+            return out.str();
+        };
+        auto emitRate = [&](uint64_t abValue, uint64_t baValue) {
+            if(abValue == baValue)
+            {
+                if(abValue != 10000000000ull)
+                    cmds.push_back("set-link " + aRef + " rate " +
+                                   std::to_string(abValue));
+                return;
+            }
+            cmds.push_back("set-link " + aRef + " rate " +
+                           std::to_string(abValue) + " a");
+            cmds.push_back("set-link " + aRef + " rate " +
+                           std::to_string(baValue) + " b");
+        };
+        auto emitDouble = [&](const char *name, double abValue, double baValue) {
+            if(abValue == baValue)
+            {
+                if(abValue != 0.0)
+                    cmds.push_back(std::string("set-link ") + aRef + " " + name +
+                                   " " + number(abValue));
+                return;
+            }
+            if(abValue != 0.0)
+                cmds.push_back(std::string("set-link ") + aRef + " " + name +
+                               " " + number(abValue) + " a");
+            if(baValue != 0.0)
+                cmds.push_back(std::string("set-link ") + aRef + " " + name +
+                               " " + number(baValue) + " b");
+        };
+        auto emitJitter = [&](uint64_t abValue, uint64_t baValue) {
+            if(abValue == baValue)
+            {
+                if(abValue != 0)
+                    cmds.push_back("set-link " + aRef + " jitter " +
+                                   std::to_string(abValue) + "ns");
+                return;
+            }
+            if(abValue != 0)
+                cmds.push_back("set-link " + aRef + " jitter " +
+                               std::to_string(abValue) + "ns a");
+            if(baValue != 0)
+                cmds.push_back("set-link " + aRef + " jitter " +
+                               std::to_string(baValue) + "ns b");
+        };
+        emitRate(ab.rateBps, ba.rateBps);
+        emitDouble("loss", ab.lossPct, ba.lossPct);
+        emitDouble("dup", ab.dupPct, ba.dupPct);
+        emitJitter(ab.jitter, ba.jitter);
+        emitDouble("ber", ab.ber, ba.ber);
     }
 
     for(const SwitchSpec &s : spec.switches)

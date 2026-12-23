@@ -430,14 +430,17 @@ namespace
                       << " state=" << PortState(p) << "\n";
             std::cout << "  link=" << findPeer(p);
             if (p->link)
+            {
+                const LinkPath &lp = p->link->Path(p->link->DirFrom(p));
                 std::cout << " linkState=" << (p->link->enabled ? "up" : "down")
-                          << " delay=" << p->link->delay << "ns"
-                          << " rate=" << p->link->rateBps << "bps"
-                          << " loss=" << p->link->lossPct
-                          << " dup=" << p->link->dupPct
-                          << " jitter=" << p->link->jitter << "ns"
+                          << " delay=" << lp.delay << "ns"
+                          << " rate=" << lp.rateBps << "bps"
+                          << " loss=" << lp.lossPct
+                          << " dup=" << lp.dupPct
+                          << " jitter=" << lp.jitter << "ns"
                           << " mtu=" << p->link->mtu
-                          << " ber=" << p->link->ber;
+                          << " ber=" << lp.ber;
+            }
             std::cout << " nicRate=" << p->nicRateBps << "\n";
             std::cout << "  queue=" << (p->queue.enabled ? "on" : "off")
                       << " sched=" << (p->queue.sched == 0 ? "sp" : "wrr")
@@ -570,7 +573,15 @@ namespace
         std::cout << "  " << a->second.first << ":" << a->second.second
                   << " <-> " << b->second.first << ":" << b->second.second
                   << (l->enabled ? " up" : " down")
-                  << " delay=" << l->delay << "\n";
+                  << " delay=" << l->Path(0).delay;
+        const LinkPath &p0 = l->Path(0);
+        const LinkPath &p1 = l->Path(1);
+        if (p0.delay != p1.delay || p0.rateBps != p1.rateBps ||
+            p0.lossPct != p1.lossPct || p0.dupPct != p1.dupPct ||
+            p0.jitter != p1.jitter || p0.ber != p1.ber)
+            std::cout << " a=" << p0.rateBps << "bps/" << p0.delay << "ns"
+                      << " b=" << p1.rateBps << "bps/" << p1.delay << "ns";
+        std::cout << "\n";
     }
     }
 

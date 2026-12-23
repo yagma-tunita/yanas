@@ -68,8 +68,8 @@ namespace
             if(l->A == p || l->B == p)
             {
                 Port *other = (l->A == p) ? l->B : l->A;
-                if(other) other->link = nullptr;
-                p->link = nullptr;
+                if(other) other->Detach(l);
+                p->Detach(l);
                 it = links.erase(it);
             }
             else
@@ -225,8 +225,18 @@ Link *Topology::Connect(const std::string &devA, std::size_t idxA,
 {
     Port *a = FindPort(devA, idxA);
     Port *b = FindPort(devB, idxB);
+    if (a == nullptr || b == nullptr)
+        throw std::invalid_argument("Topology: unknown port");
+    if (a == b)
+        throw std::invalid_argument("Topology: cannot connect a port to itself");
     if (links.size() >= kMaxLinks)
         throw std::length_error("link limit reached (65536)");
+    if (a->link != nullptr)
+        throw std::invalid_argument("Topology: port '" + devA + ":" +
+                                    std::to_string(idxA) + "' is already connected");
+    if (b->link != nullptr)
+        throw std::invalid_argument("Topology: port '" + devB + ":" +
+                                    std::to_string(idxB) + "' is already connected");
 
     auto up = std::make_unique<Link>(a, b);
     Link *l = up.get();

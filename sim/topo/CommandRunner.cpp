@@ -225,7 +225,7 @@ namespace
                   << ",\"qosDrops\":" << p->qos.drops
                   << ",\"rx\":" << p->counters.rx << ",\"tx\":" << p->counters.tx
                   << ",\"drop\":" << p->counters.drop
-                  << ",\"rate\":" << (p->link ? p->link->rateBps : 0)
+                  << ",\"rate\":" << (p->link ? p->link->RateFrom(p) : 0)
                   << ",\"linkBusyNs\":" << (p->link ? p->link->busyTicks[p->link->A == p ? 0 : 1] : 0)
                   << ",\"linkFrames\":" << (p->link ? p->link->frames[p->link->A == p ? 0 : 1] : 0)
                   << ",\"linkBytes\":" << (p->link ? p->link->bytes[p->link->A == p ? 0 : 1] : 0)
@@ -345,8 +345,28 @@ namespace
               << ",\"b\":" << JsonQuote(b->second.first)
               << ",\"bPort\":" << b->second.second
               << ",\"up\":" << (l->enabled ? "true" : "false")
-              << ",\"delay\":" << l->delay
-              << ",\"rate\":" << l->rateBps << "}";
+              << ",\"delay\":" << l->Path(0).delay
+              << ",\"rate\":" << l->Path(0).rateBps;
+            const LinkPath &ab = l->Path(0);
+            const LinkPath &ba = l->Path(1);
+            if(ab.delay != ba.delay || ab.rateBps != ba.rateBps ||
+               ab.lossPct != ba.lossPct || ab.dupPct != ba.dupPct ||
+               ab.jitter != ba.jitter || ab.ber != ba.ber)
+            {
+                auto path = [&](const LinkPath &p) {
+                    o << "{\"delay\":" << p.delay
+                      << ",\"rate\":" << p.rateBps
+                      << ",\"lossPct\":" << p.lossPct
+                      << ",\"dupPct\":" << p.dupPct
+                      << ",\"jitter\":" << p.jitter
+                      << ",\"ber\":" << p.ber << "}";
+                };
+                o << ",\"aToB\":";
+                path(ab);
+                o << ",\"bToA\":";
+                path(ba);
+            }
+            o << "}";
         }
         o << "],\"faults\":" << topo.faults.size() << "}";
         return o.Text();

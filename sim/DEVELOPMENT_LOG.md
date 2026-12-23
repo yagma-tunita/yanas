@@ -4261,6 +4261,39 @@ Conventions:
 
 ---
 
+## Phase 257 — Hardware and lifecycle hardening (2026-12-23)
+
+- Made link parameters genuinely directional. Each `LinkPath` (A→B, B→A) has
+  its own delay/rate/loss/dup/jitter/BER; `set-link ... [a|b]` and
+  `clear [a|b]` select one path. `links` reports the pair when asymmetric;
+  `ExperimentSpec`, JSON scene loading/saving and state/checkpoint output
+  persist both paths (`aToB`/`bToA`), with regression coverage for asymmetric
+  values and the CLI round trip.
+- Made queue drains lifecycle-safe: `Port` has a queue generation bumped by
+  `SetUp`, port-down and crash; scheduled drain events carry the generation
+  and are ignored after a bounce/crash. In-flight frame deliveries carry
+  port/link/device generations and stale frames are dropped and released,
+  eliminating post-recovery ghost deliveries and shared-buffer leaks/double
+  frees. Added unit tests for queue bounce, link bounce with in-flight frames,
+  crash/queue flushing and shared-buffer accounting.
+- Hardened connection and data-type edges: `Topology::Connect` null-checks
+  ports before dereferencing and validates duplicate/self/unknown endpoints;
+  RED/GRED EWMA now updates on arrival using byte-weighted average depth so
+  burst-induced congestion is not missed; `Mac` explicitly forbids
+  `std::nullptr_t` construction after finding the latent `Mac(0)` footgun.
+- Verified with sanitizer unit tests (2696 passed; ASan/UBSan), the full parallel
+  Linux scenario suite (269 PASS), the Windows scenario suite (247 PASS), the
+  golden regression suite (4/4 state and 4/4 trace) and `make perf`
+  (19.66M events/s; floor 200k). Added the directional-link scenario
+  (`tests/directional_link.txt`).
+- `tests/golden/corpus.txt` for `tests/ospf6.txt` was refreshed from
+  `86cb4849…` to `555030b5…`: a baseline/current diff showed exactly one
+  OSPF6 frame delivered after the link down/up bounce (R1:1 rx and R2:0 rx
+  171 → 170 on the fixed build). The trace digest and all other state are
+  unchanged, confirming this is the intended lifecycle invalidation.
+
+---
+
 ## Phase 256 ? 0.2.2 consolidation and release preparation (2026-12-21)
 
 - Refactored aggregate experiment metrics into shared

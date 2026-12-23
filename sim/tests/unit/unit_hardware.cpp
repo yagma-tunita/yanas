@@ -142,6 +142,25 @@ static void TestExperimentSpec() {
   CHECK(cmds[10] == "add-route R1 10.1.0.0/24 10.0.0.2");
   CHECK(cmds[11] == "add-route6 R1 2001:db8:1::/64 2001:db8::2");
   CHECK(cmds[12] == "port-queue SW1:0 on 1000 5 ecn 200");
+
+  ExperimentSpec directional;
+  LinkSpec dl{"A", 0, "B", 0};
+  dl.hasDirections = true;
+  dl.aToB = LinkPathSpec{10, 1000000000ull, 1.5, 0.0, 100, 1e-6};
+  dl.bToA = LinkPathSpec{20, 10000000000ull, 0.0, 0.5, 200, 0.0};
+  directional.links.push_back(dl);
+  std::vector<std::string> directionalCmds;
+  AppendTopologyCommands(directional, directionalCmds);
+  CHECK(directionalCmds.size() == 9);
+  CHECK(directionalCmds[0] == "connect A:0 B:0 10ns");
+  CHECK(directionalCmds[1] == "set-link A:0 delay 20ns b");
+  CHECK(directionalCmds[2] == "set-link A:0 rate 1000000000 a");
+  CHECK(directionalCmds[3] == "set-link A:0 rate 10000000000 b");
+  CHECK(directionalCmds[4] == "set-link A:0 loss 1.5 a");
+  CHECK(directionalCmds[5] == "set-link A:0 dup 0.5 b");
+  CHECK(directionalCmds[6] == "set-link A:0 jitter 100ns a");
+  CHECK(directionalCmds[7] == "set-link A:0 jitter 200ns b");
+  CHECK(directionalCmds[8] == "set-link A:0 ber 1e-06 a");
 }
 
 static void TestLinkImpair() {
@@ -157,13 +176,13 @@ static void TestLinkImpair() {
   CHECK(l->IsConnected());
   CHECK(l->Other(t.FindPort("A", 0)) == t.FindPort("B", 0));
   l->SetDelay(10);
-  CHECK(l->delay == 10);
+  CHECK(l->Path(0).delay == 10);
   l->SetLoss(10);
-  CHECK(l->lossPct == 10);
+  CHECK(l->Path(0).lossPct == 10);
   l->SetDup(5);
-  CHECK(l->dupPct == 5);
+  CHECK(l->Path(0).dupPct == 5);
   l->SetJitter(3);
-  CHECK(l->jitter == 3);
+  CHECK(l->Path(0).jitter == 3);
   l->SetMtu(900);
   CHECK(l->mtu == 900);
   l->SetUp(false);
@@ -171,7 +190,8 @@ static void TestLinkImpair() {
   l->SetUp(true);
   CHECK(l->enabled);
   l->ClearImpair();
-  CHECK(l->lossPct == 0 && l->dupPct == 0 && l->jitter == 0);
+  CHECK(l->Path(0).lossPct == 0 && l->Path(0).dupPct == 0 &&
+        l->Path(0).jitter == 0);
   l->SetLoss(100);
   Capture([&]() {
     t.FindPort("A", 0)->Send(MakeFrame(
@@ -202,7 +222,7 @@ static void TestLinkRate() {
   Link *l = t.Connect("A", 0, "B", 0, Seconds(1));
   t.SetEngine(&e);
   CHECK(l != nullptr);
-  CHECK(l->rateBps == 10000000000ull);
+  CHECK(l->Rate(0) == 10000000000ull);
   auto frame = MakeFrame(
       Mac("02:00:00:00:31:02"), Mac("02:00:00:00:31:01"),
       EthernetFrame::kIPv4, std::vector<uint8_t>(1500, 0));
@@ -618,7 +638,7 @@ static void TestLinkBer() {
   const uint64_t beforeFcs =
       pa->counters.dropByReason[static_cast<std::size_t>(DropReason::Fcs)];
   ExecuteCommand(t, Tokenize("set-link A:0 ber 0.005"));
-  CHECK(pa->link->ber > 0.0);
+  CHECK(pa->link->Path(0).ber > 0.0);
   Capture([&]() {
     for (int i = 0; i < 20; ++i)
       a->SendUdp(Ipv4("10.52.0.2"), 5000, "ber");
@@ -629,7 +649,7 @@ static void TestLinkBer() {
   CHECK(pa->link->drops[0] > 0);
   CHECK(std::string(DropReasonName(DropReason::Fcs)) == "fcs");
   ExecuteCommand(t, Tokenize("set-link A:0 clear"));
-  CHECK(pa->link->ber == 0.0);
+  CHECK(pa->link->Path(0).ber == 0.0);
   std::string bad = "";
   try {
     ExecuteCommand(t, Tokenize("set-link A:0 ber 0.5"));
@@ -682,6 +702,215 @@ static void TestPfcFlow() {
   CHECK(pb->pfc.pausedUntil[0] <= e.Now());
 }
 
+static FramePtr lifecycleFrame(const Mac &src, const Mac &dst) {
+  return MakeFrame(EthernetFrame(dst, src, EthernetFrame::kIPv4,
+                                 std::vector<uint8_t>(20, 0)));
+}
+
+static void TestTopologyConnectValidation() {
+  Topology t;
+  t.AddEndDevice("A");
+  t.AddEndDevice("B");
+  t.AddPort("A", Mac("02:00:00:00:60:01"));
+  t.AddPort("A", Mac("02:00:00:00:60:02"));
+  t.AddPort("B", Mac("02:00:00:00:60:03"));
+  Link *first = t.Connect("A", 0, "B", 0, 1);
+  CHECK(first != nullptr);
+  CHECK(t.links.size() == 1);
+
+  bool threw = false;
+  try {
+    t.Connect("A", 1, "B", 0, 1);
+  } catch (const std::invalid_argument &) {
+    threw = true;
+  }
+  CHECK(threw);
+  CHECK(t.links.size() == 1);
+  CHECK(t.FindPort("A", 1)->link == nullptr);
+  CHECK(t.FindPort("B", 0)->link == first);
+
+  threw = false;
+  try {
+    t.Connect("A", 1, "A", 1, 1);
+  } catch (const std::invalid_argument &) {
+    threw = true;
+  }
+  CHECK(threw);
+  CHECK(t.FindPort("A", 1)->link == nullptr);
+  CHECK(t.links.size() == 1);
+
+  threw = false;
+  try {
+    t.Connect("A", 0, "MISSING", 0, 1);
+  } catch (const std::invalid_argument &) {
+    threw = true;
+  }
+  CHECK(threw);
+  CHECK(t.links.size() == 1);
+}
+
+static void TestQueueLifecycle() {
+  Engine e;
+  Topology t;
+  t.AddEndDevice("A");
+  t.AddEndDevice("B");
+  t.AddPort("A", Mac("02:00:00:00:61:01"));
+  t.AddPort("B", Mac("02:00:00:00:61:02"));
+  t.Connect("A", 0, "B", 0, 0);
+  t.SetEngine(&e);
+  Port *pa = t.FindPort("A", 0);
+  Port *pb = t.FindPort("B", 0);
+  pa->SetPortQueue(true, 100, 0, 0);
+  for (int i = 0; i < 4; ++i)
+    pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  CHECK(pa->queue.list[0].frames.size() == 4);
+
+  pa->SetPortDown(true);
+  e.RunUntil(e.Now() + Seconds(1));
+  CHECK(pa->queue.list[0].frames.size() == 4);
+  CHECK(pb->counters.rx == 0);
+  CHECK(pa->queue.list[0].served == 0);
+
+  pa->SetPortDown(false);
+  e.RunUntil(e.Now() + Seconds(1));
+  CHECK(pa->queue.list[0].frames.empty());
+  CHECK(pb->counters.rx == 4);
+  CHECK(pa->queue.list[0].served == 4);
+
+  // Disabling a queue flushes the pending frames once; the already-scheduled
+  // drain event from the old queue generation must not fire a second time.
+  for (int i = 0; i < 2; ++i)
+    pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  pa->SetPortQueue(false, 0, 0, 0);
+  e.RunUntil(e.Now() + Seconds(1));
+  CHECK(pb->counters.rx == 6);
+  CHECK(pa->queue.list[0].frames.empty());
+}
+
+static void TestInFlightEpochs() {
+  Engine e;
+  Topology t;
+  t.AddEndDevice("A");
+  t.AddEndDevice("B");
+  t.AddPort("A", Mac("02:00:00:00:62:01"));
+  t.AddPort("B", Mac("02:00:00:00:62:02"));
+  Link *link = t.Connect("A", 0, "B", 0, Seconds(1));
+  t.SetEngine(&e);
+  Port *pa = t.FindPort("A", 0);
+  Port *pb = t.FindPort("B", 0);
+
+  // A link bounce invalidates a frame already scheduled for delivery.
+  pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  link->SetUp(false);
+  link->SetUp(true);
+  e.RunUntil(e.Now() + Seconds(2));
+  CHECK(pb->counters.rx == 0);
+  pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  e.RunUntil(e.Now() + Seconds(2));
+  CHECK(pb->counters.rx == 1);
+
+  // A crash/reboot at the receiver invalidates in-flight frames from the
+  // previous device incarnation as well.
+  Device *b = t.FindDevice("B");
+  pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  CHECK(b->Crash(e.Now()));
+  CHECK(b->Boot(false, e.Now()));
+  e.RunUntil(e.Now() + Seconds(2));
+  CHECK(pb->counters.rx == 1);
+  pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  e.RunUntil(e.Now() + Seconds(2));
+  CHECK(pb->counters.rx == 2);
+}
+
+static void TestCrashQueueAndBootState() {
+  Engine e;
+  Topology t;
+  t.AddEndDevice("A");
+  t.AddEndDevice("B");
+  t.AddPort("A", Mac("02:00:00:00:63:01"));
+  t.AddPort("B", Mac("02:00:00:00:63:02"));
+  t.Connect("A", 0, "B", 0, 0);
+  t.SetEngine(&e);
+  Port *pa = t.FindPort("A", 0);
+  Port *pb = t.FindPort("B", 0);
+  Device *a = t.FindDevice("A");
+  pa->SetPortQueue(true, 100, 0, 0);
+  for (int i = 0; i < 3; ++i)
+    pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  CHECK(a->Crash(e.Now()));
+  CHECK(!a->Crash(e.Now()));
+  CHECK(a->lifecycle.crashDroppedFrames == 3);
+  CHECK(a->lifecycle.crashDroppedBytes > 0);
+  CHECK(pa->queue.list[0].frames.empty());
+  CHECK(a->Boot(false, e.Now()));
+  e.RunUntil(e.Now() + Seconds(1));
+  CHECK(pb->counters.rx == 0);
+  pa->Send(lifecycleFrame(pa->mac, pb->mac));
+  e.RunUntil(e.Now() + Seconds(1));
+  CHECK(pb->counters.rx == 1);
+  pa->SetPortQueue(false, 0, 0, 0);
+
+  EndDevice d;
+  d.SetLldp(true);
+  const uint64_t lldpBefore = d.lldpGen;
+  CHECK(d.Crash(0));
+  CHECK(d.Boot(false, Seconds(1)));
+  CHECK(d.lldpGen > lldpBefore);
+  const int32_t bootsBefore = d.snmpV3Boots;
+  CHECK(d.Crash(Seconds(2)));
+  CHECK(d.Boot(true, Seconds(3)));
+  CHECK(d.snmpV3Boots == bootsBefore + 1);
+  CHECK(d.snmpV3Start == Seconds(3));
+  CHECK(d.Crash(Seconds(4)));
+  CHECK(d.Boot(false, Seconds(5)));
+  CHECK(d.snmpV3Boots == bootsBefore + 1);
+  CHECK(d.snmpV3Start == Seconds(3));
+}
+
+static void TestDirectionalLinkFields() {
+  Topology t;
+  t.AddEndDevice("A");
+  t.AddEndDevice("B");
+  t.AddPort("A", Mac("02:00:00:00:64:01"));
+  t.AddPort("B", Mac("02:00:00:00:64:02"));
+  Link *l = t.Connect("A", 0, "B", 0, 0);
+  Port *a = t.FindPort("A", 0);
+  Port *b = t.FindPort("B", 0);
+  l->SetRate(0, 1000000000ull);
+  l->SetRate(1, 10000000000ull);
+  l->SetDelay(0, Seconds(1));
+  l->SetDelay(1, Seconds(2));
+  l->SetLoss(0, 1.5);
+  l->SetLoss(1, 2.5);
+  l->SetJitter(0, 100);
+  l->SetJitter(1, 200);
+  l->SetDup(0, 0.5);
+  l->SetDup(1, 1.5);
+  l->SetBer(0, 1e-6);
+  l->SetBer(1, 2e-6);
+  CHECK(l->RateFrom(a) == 1000000000ull);
+  CHECK(l->RateFrom(b) == 10000000000ull);
+  CHECK(l->IncomingRate(a) == 10000000000ull);
+  CHECK(l->IncomingRate(b) == 1000000000ull);
+  CHECK(l->Path(0).delay == Seconds(1));
+  CHECK(l->Path(1).delay == Seconds(2));
+  CHECK(l->Path(0).lossPct == 1.5);
+  CHECK(l->Path(1).lossPct == 2.5);
+  CHECK(l->Path(0).jitter == 100);
+  CHECK(l->Path(1).jitter == 200);
+  CHECK(l->Path(0).dupPct == 0.5);
+  CHECK(l->Path(1).dupPct == 1.5);
+  CHECK(l->Path(0).ber == 1e-6);
+  CHECK(l->Path(1).ber == 2e-6);
+  l->ClearImpair(0);
+  CHECK(l->Path(0).lossPct == 0.0);
+  CHECK(l->Path(0).jitter == 0);
+  CHECK(l->Path(1).lossPct == 2.5);
+  CHECK(l->Path(1).jitter == 200);
+  EthernetFrame f(Mac::Zero(), Mac::Zero(), EthernetFrame::kIPv4, std::vector<uint8_t>(100, 0));
+  CHECK(l->SerializationTicks(f, 0) > l->SerializationTicks(f, 1));
+}
+
 void RunHardwareTests()
 {
   TestStpBpdu();
@@ -699,5 +928,10 @@ void RunHardwareTests()
   TestGentleRedAndSharedBuffer();
   TestLinkBer();
   TestPfcFlow();
+  TestTopologyConnectValidation();
+  TestQueueLifecycle();
+  TestInFlightEpochs();
+  TestCrashQueueAndBootState();
+  TestDirectionalLinkFields();
   TestPortQueue();
 }

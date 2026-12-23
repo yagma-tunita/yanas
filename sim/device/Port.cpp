@@ -19,8 +19,9 @@ namespace
     struct PortQueueEvent : Event
     {
         Port *port;
-        explicit PortQueueEvent(Port *p) : port(p) {}
-        void Execute(Engine &) override { port->DrainQueue(); }
+        uint64_t gen;
+        PortQueueEvent(Port *p, uint64_t g) : port(p), gen(g) {}
+        void Execute(Engine &) override { port->DrainQueue(gen); }
         const char *Name() const override { return "port-queue"; }
     };
 
@@ -228,13 +229,16 @@ void Port::Send(const FramePtr &frame)
                 ++q.ecnMarks;
             }
         }
-        q.avgBytes += (double(q.bytes) - q.avgBytes) / 16.0;
         if(owner && !owner->TryReserveBuffer(bytes))
         {
             ++q.drops;
             CountDrop(DropReason::Qos);
             return;
         }
+        // Update the RED average only for frames that were actually admitted;
+        // rejected frames must not inflate the occupancy seen by later RED
+        // decisions.
+        q.avgBytes += (double(q.bytes) - q.avgBytes) / 16.0;
         uint64_t enqueuedAt = owner && owner->clock ? owner->clock->Now() : 0;
         q.frames.push_back(QueuedFrame{stored, enqueuedAt});
         q.bytes += bytes;
@@ -293,6 +297,17 @@ void Port::Send(const FramePtr &frame)
 
 void Port::Receive(FramePtr frame)
 {
+    ++counters.rx;
+    if(fault.down)
+    {
+        CountDrop(DropReason::PortDown);
+        return;
+    }
+    if(fault.deviceDown || (owner && owner->IsCrashed()))
+    {
+        CountDrop(DropReason::DeviceDown);
+        return;
+    }
     if(frame && frame->type == Pfc::kEtherType)
     {
         Pfc::PfcFrame pf;
@@ -300,7 +315,8 @@ void Port::Receive(FramePtr frame)
         {
             ++pfc.received;
             const uint64_t rnow = owner && owner->clock ? owner->clock->Now() : 0;
-            const uint64_t rate = link && link->rateBps ? link->rateBps : 10000000000ull;
+            const uint64_t rate = link && link->IncomingRate(this)
+                ? link->IncomingRate(this) : 10000000000ull;
             for(std::size_t i = 0; i < 8; ++i)
             {
                 if(!(pf.enableVector & (1u << i)))
@@ -313,17 +329,6 @@ void Port::Receive(FramePtr frame)
             }
             ScheduleQueueDrain();
         }
-        return;
-    }
-    ++counters.rx;
-    if(fault.down)
-    {
-        CountDrop(DropReason::PortDown);
-        return;
-    }
-    if(fault.deviceDown)
-    {
-        CountDrop(DropReason::DeviceDown);
         return;
     }
     if(!owner) return;
@@ -566,14 +571,17 @@ bool Port::IsPaused(std::size_t prio, uint64_t now) const
 
 void Port::SendPfcPause(std::size_t prio, bool xoff)
 {
-    if(prio >= 8 || !link || !link->IsConnected())
+    if(prio >= 8 || !link || !link->IsUp() || !link->IsConnected())
+        return;
+    if(!owner || owner->IsCrashed() || fault.down || fault.deviceDown)
         return;
     Pfc::PfcFrame pf;
     pf.enableVector = uint8_t(1u << prio);
     uint64_t quanta = 0;
     if(xoff)
     {
-        const uint64_t rate = link->rateBps ? link->rateBps : 10000000000ull;
+        const uint64_t rate = link->RateFrom(this) ? link->RateFrom(this)
+                                                  : 10000000000ull;
         quanta = pfc.pauseTicks * rate / (512ull * kSecond);
         if(quanta == 0)
             quanta = 1;
@@ -633,7 +641,11 @@ void Port::SetPortQueue(bool on, uint32_t capacityPackets,
     q.ecnThreshold = ecnThreshold;
     q.avgBytes = 0.0;
     queue.enabled = on;
-    if(!on && link)
+    ++queue.gen;
+    queue.drainPending = false;
+    queue.wrrCursor = 0;
+    queue.wrrCredit = 0;
+    if(!on)
     {
         for(PortQueue &pq : queue.list)
         {
@@ -645,30 +657,38 @@ void Port::SetPortQueue(bool on, uint32_t capacityPackets,
             {
                 if(owner)
                     owner->ReleaseBuffer(FrameBytes(f.frame));
-                link->Transmit(this, f.frame);
+                if(link)
+                    link->Transmit(this, f.frame);
             }
         }
+    }
+    else
+    {
+        ScheduleQueueDrain();
     }
 }
 
 void Port::ScheduleQueueDrain()
 {
-    if(queue.drainPending || !owner || !owner->scheduler)
+    if(queue.drainPending || !queue.enabled || !link || !link->IsUp() ||
+       !owner || !owner->scheduler || owner->IsCrashed() ||
+       fault.down || fault.deviceDown)
         return;
     uint64_t now = owner->clock ? owner->clock->Now() : 0;
     uint64_t freeAt = link ? link->FreeAt(this) : now;
     uint64_t delay = freeAt > now ? freeAt - now : 0;
     queue.drainPending = true;
     owner->scheduler->ScheduleAfter(delay,
-        std::make_unique<PortQueueEvent>(this));
+        std::make_unique<PortQueueEvent>(this, queue.gen));
 }
 
-void Port::DrainQueue()
+void Port::DrainQueue(uint64_t gen)
 {
-    queue.drainPending = false;
-    if(!link)
+    if(gen != queue.gen)
         return;
-    if(owner && owner->IsCrashed())
+    queue.drainPending = false;
+    if(!queue.enabled || !link || !link->IsUp() || !owner ||
+       owner->IsCrashed() || fault.down || fault.deviceDown)
         return;
     while(true)
     {
@@ -685,7 +705,7 @@ void Port::DrainQueue()
             {
                 queue.drainPending = true;
                 owner->scheduler->ScheduleAfter(next - dnow,
-                    std::make_unique<PortQueueEvent>(this));
+                    std::make_unique<PortQueueEvent>(this, queue.gen));
             }
             break;
         }
@@ -728,12 +748,18 @@ void Port::SetPortDown(bool down)
     if(fault.down == down)
         return;
     fault.down = down;
+    InvalidateIngress();
+    ++queue.gen;
+    queue.drainPending = false;
     if(!owner)
         return;
     if(down)
         owner->OnLinkDown(this);
     else
+    {
         owner->OnLinkUp(this);
+        ScheduleQueueDrain();
+    }
 }
 
 void Port::SetDeviceDown(bool down)
@@ -741,12 +767,18 @@ void Port::SetDeviceDown(bool down)
     if(fault.deviceDown == down)
         return;
     fault.deviceDown = down;
+    InvalidateIngress();
+    ++queue.gen;
+    queue.drainPending = false;
     if(!owner)
         return;
     if(down)
         owner->OnLinkDown(this);
     else
+    {
         owner->OnLinkUp(this);
+        ScheduleQueueDrain();
+    }
 }
 
 void Port::StartMtbf(double mtbfSec, uint64_t mttr, bool deviceWide)
@@ -809,7 +841,43 @@ void Port::SetIp(Ipv4 newip, uint8_t prefix)
     hasIp = true;
 }
 
-void Port::Attach(Link *l){ link = l;}
+void Port::Attach(Link *l)
+{
+    if(link == l)
+        return;
+    if(link)
+        DiscardQueued();
+    link = l;
+    InvalidateIngress();
+}
+
+void Port::Detach(Link *expected)
+{
+    if(expected && link != expected)
+        return;
+    if(!link)
+        return;
+    link = nullptr;
+    InvalidateIngress();
+    DiscardQueued();
+}
+
+void Port::DiscardQueued()
+{
+    for(PortQueue &pq : queue.list)
+    {
+        for(const QueuedFrame &f : pq.frames)
+            if(owner)
+                owner->ReleaseBuffer(FrameBytes(f.frame));
+        pq.frames.clear();
+        pq.bytes = 0;
+        pq.avgBytes = 0.0;
+    }
+    ++queue.gen;
+    queue.drainPending = false;
+    queue.wrrCursor = 0;
+    queue.wrrCredit = 0;
+}
 
 Port::Port(Mac mac, Device *owner, Ipv4 newip, uint8_t prefix, Link *l)
     :mac(mac), owner(owner)

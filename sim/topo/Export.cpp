@@ -85,7 +85,7 @@ bool ExportDot(const Topology &topo, const std::string &path, std::string &err)
         auto b = pmap.find(l->B);
         if(a == pmap.end() || b == pmap.end()) continue;
         out << "  \"" << Esc(a->second) << "\" -- \"" << Esc(b->second)
-            << "\" [label=\"" << l->delay << "\"];\n";
+            << "\" [label=\"" << l->Path(0).delay << "\"];\n";
     }
 
     out << "}\n";

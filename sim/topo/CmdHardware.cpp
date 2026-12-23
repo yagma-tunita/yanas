@@ -266,8 +266,14 @@ namespace
             ++printed;
             const std::string a = (l->A && l->A->owner) ? nameOf(l->A->owner) : "?";
             const std::string b = (l->B && l->B->owner) ? nameOf(l->B->owner) : "?";
-            std::cout << "link " << a << " <-> " << b
-                      << " rate=" << l->rateBps;
+            const LinkPath &p0 = l->Path(0);
+            const LinkPath &p1 = l->Path(1);
+            std::cout << "link " << a << " <-> " << b;
+            if (p0.rateBps == p1.rateBps)
+                std::cout << " rate=" << p0.rateBps;
+            else
+                std::cout << " rateAtoB=" << p0.rateBps
+                          << " rateBtoA=" << p1.rateBps;
             for (int d = 0; d < 2; ++d)
             {
                 const std::string dir = d == 0 ? (a + "->" + b) : (b + "->" + a);
@@ -880,70 +886,108 @@ namespace
 
     void CmdSetLink([[maybe_unused]] Topology &topo, [[maybe_unused]] const std::vector<std::string> &t)
     {
+    static const char *usage =
+        "set-link <dev:idx> up|down|clear [a|b] | "
+        "set-link <dev:idx> rate|delay|loss|dup|jitter|ber <value> [a|b] | "
+        "set-link <dev:idx> mtu <bytes>";
     if (t.size() < 3)
-        throw std::invalid_argument("set-link <dev:idx> down|up|rate|loss|dup|jitter|mtu|clear ...");
+        throw std::invalid_argument(usage);
 
     auto ref = ParsePortRef(topo, t[1]);
     Port *p = topo.FindPort(ref.first, ref.second);
     if (!p->link)
         throw std::invalid_argument("'" + t[1] + "' has no link");
+    Link *l = p->link;
+
+    // "a" is the local port's transmit path (local -> peer), "b" is the
+    // return path.  Omitting the direction keeps the historical symmetric
+    // behaviour.  Validate the token before mutating any link state.
+    auto direction = [&](std::size_t index) -> int {
+        if (t.size() <= index)
+            return -1;
+        const std::string &side = t[index];
+        if (side == "a")
+            return l->DirFrom(p);
+        if (side == "b")
+            return l->DirFrom(p) ^ 1;
+        throw std::invalid_argument("direction must be 'a' (local->peer) or 'b' (peer->local)");
+    };
 
     if (t[2] == "up" || t[2] == "down")
     {
         if (t.size() != 3)
             throw std::invalid_argument("set-link <dev:idx> down|up");
-        p->link->SetUp(t[2] == "up");
+        l->SetUp(t[2] == "up");
+        return;
     }
-    else if (t[2] == "clear")
+    if (t[2] == "clear")
     {
-        if (t.size() != 3)
-            throw std::invalid_argument("set-link <dev:idx> clear");
-        p->link->ClearImpair();
+        if (t.size() != 3 && t.size() != 4)
+            throw std::invalid_argument(usage);
+        l->ClearImpair(t.size() == 4 ? direction(3) : -1);
+        return;
     }
-    else if (t[2] == "rate")
+    if (t[2] == "mtu")
     {
         if (t.size() != 4)
-            throw std::invalid_argument("set-link <dev:idx> rate <bps|10g|25g|100g|400g>");
-        p->link->SetRate(ParseLinkRate(t[3]));
+            throw std::invalid_argument("set-link <dev:idx> mtu <576..9000>");
+        unsigned mtu = std::stoul(t[3]);
+        if (mtu < 576 || mtu > 9000)
+            throw std::invalid_argument("link mtu must be 576..9000");
+        l->SetMtu(uint16_t(mtu));
+        return;
+    }
+    if (t[2] != "rate" && t[2] != "delay" && t[2] != "loss" &&
+        t[2] != "dup" && t[2] != "jitter" && t[2] != "ber")
+        throw std::invalid_argument(usage);
+    if (t.size() != 4 && t.size() != 5)
+        throw std::invalid_argument(usage);
+
+    const int dir = direction(4);
+
+    if (t[2] == "rate")
+    {
+        const uint64_t rate = ParseLinkRate(t[3]);
+        if (dir < 0) l->SetRate(rate);
+        else l->SetRate(dir, rate);
+    }
+    else if (t[2] == "delay")
+    {
+        uint64_t delay = 0;
+        if (!ParseSecondsOrSuffixed(t[3], delay))
+            throw std::invalid_argument("set-link <dev:idx> delay <duration>");
+        if (dir < 0) l->SetDelay(delay);
+        else l->SetDelay(dir, delay);
+    }
+    else if (t[2] == "jitter")
+    {
+        uint64_t jitter = 0;
+        if (!ParseSecondsOrSuffixed(t[3], jitter))
+            throw std::invalid_argument("set-link <dev:idx> jitter <duration>");
+        if (dir < 0) l->SetJitter(jitter);
+        else l->SetJitter(dir, jitter);
     }
     else if (t[2] == "ber")
     {
-        if (t.size() != 4)
-            throw std::invalid_argument("set-link <dev:idx> ber <rate>");
-        p->link->SetBer(std::stod(t[3]));
-    }
-    else if (t[2] == "loss" || t[2] == "dup" || t[2] == "jitter" ||
-             t[2] == "mtu")
-    {
-        if (t.size() != 4)
-            throw std::invalid_argument("set-link <dev:idx> loss|dup|jitter|mtu <value>");
-        if (t[2] == "mtu")
-        {
-            unsigned mtu = std::stoul(t[3]);
-            if (mtu < 576 || mtu > 9000)
-                throw std::invalid_argument("link mtu must be 576..9000");
-            p->link->SetMtu(uint16_t(mtu));
-            return;
-        }
-        if (t[2] == "jitter")
-        {
-            uint64_t jitter = 0;
-            if (!ParseSecondsOrSuffixed(t[3], jitter))
-                throw std::invalid_argument("set-link <dev:idx> jitter <duration>");
-            p->link->SetJitter(jitter);
-        }
-        else
-        {
-            double v = std::stod(t[3]);
-            if (v < 0.0 || v > 100.0)
-                throw std::invalid_argument("loss/dup percent must be 0-100");
-            if (t[2] == "loss") p->link->SetLoss(v);
-            else p->link->SetDup(v);
-        }
+        const double v = std::stod(t[3]);
+        if (dir < 0) l->SetBer(v);
+        else l->SetBer(dir, v);
     }
     else
     {
-        throw std::invalid_argument("set-link <dev:idx> down|up|rate|loss|dup|jitter|mtu|ber|clear");
+        const double v = std::stod(t[3]);
+        if (v < 0.0 || v > 100.0)
+            throw std::invalid_argument("loss/dup percent must be 0-100");
+        if (t[2] == "loss")
+        {
+            if (dir < 0) l->SetLoss(v);
+            else l->SetLoss(dir, v);
+        }
+        else
+        {
+            if (dir < 0) l->SetDup(v);
+            else l->SetDup(dir, v);
+        }
     }
     }
 

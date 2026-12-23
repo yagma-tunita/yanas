@@ -250,6 +250,10 @@ struct Port
         long long wrrCredit = 0;
         ClassTable classes;
         bool drainPending = false;
+        // Invalidates queued drain events when the queue, link, or port
+        // lifecycle changes. An event can only drain the incarnation that
+        // scheduled it.
+        uint64_t gen = 0;
     };
 
     struct Stp
@@ -345,6 +349,10 @@ struct Port
 
     Link *link = nullptr;
     Device *owner = nullptr;
+    // Bumped on attach/detach and whenever the port's ingress state changes.
+    // In-flight deliveries remember this value so a frame cannot cross a
+    // disconnect, link bounce, crash, or recovery.
+    uint64_t ingressEpoch = 0;
     std::map<IpFragKey, IpFragBuffer> ipFragments;
     std::map<Ipv6FragKey, Ipv6FragBuffer> ip6Fragments;
 
@@ -369,8 +377,11 @@ struct Port
     std::size_t QueueClassIndex(const FramePtr &frame, uint8_t &dscp) const;
     int PickQueue();
     void ScheduleQueueDrain();
-    void DrainQueue();
+    void DrainQueue(uint64_t gen);
     void Attach(Link *l);
+    void Detach(Link *expected = nullptr);
+    void DiscardQueued();
+    void InvalidateIngress() { ++ingressEpoch; }
 
     Port() = default;
     Port(Mac mac, Device *owner, Ipv4 newip, uint8_t prefix, Link *l);

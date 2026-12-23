@@ -1059,8 +1059,28 @@ bool SaveTopologyJson(const Topology &topo, const std::string &path,
             << ",\"a_port\":" << a->second.second
             << ",\"b_device\":" << Quote(b->second.first)
             << ",\"b_port\":" << b->second.second
-            << ",\"delay\":" << l->delay
-            << ",\"rate\":" << l->rateBps << "}";
+            << ",\"delay\":" << l->Path(0).delay
+            << ",\"rate\":" << l->Path(0).rateBps;
+        const LinkPath &ab = l->Path(0);
+        const LinkPath &ba = l->Path(1);
+        if(ab.delay != ba.delay || ab.rateBps != ba.rateBps ||
+           ab.lossPct != ba.lossPct || ab.dupPct != ba.dupPct ||
+           ab.jitter != ba.jitter || ab.ber != ba.ber)
+        {
+            auto path = [&](const LinkPath &p) {
+                out << "{\"delay\":" << p.delay
+                    << ",\"rate\":" << p.rateBps
+                    << ",\"lossPct\":" << p.lossPct
+                    << ",\"dupPct\":" << p.dupPct
+                    << ",\"jitter\":" << p.jitter
+                    << ",\"ber\":" << p.ber << "}";
+            };
+            out << ",\"aToB\":";
+            path(ab);
+            out << ",\"bToA\":";
+            path(ba);
+        }
+        out << "}";
     }
     out << "],\n";
 
@@ -1846,6 +1866,30 @@ bool ParseConfigJson(const std::string &path, std::vector<std::string> &cmds,
             ls.bPort = int(l.N("b_port"));
             ls.delay = static_cast<uint64_t>(static_cast<long long>(l.N("delay", 1)));
             ls.rateBps = static_cast<uint64_t>(l.N("rate", 10000000000.0));
+            const JVal *ab = l.Get("aToB");
+            const JVal *ba = l.Get("bToA");
+            if((ab && ab->type == JVal::Obj) || (ba && ba->type == JVal::Obj))
+            {
+                ls.hasDirections = true;
+                ls.aToB = LinkPathSpec{ ls.delay, ls.rateBps, 0.0, 0.0, 0, 0.0 };
+                ls.bToA = ls.aToB;
+                auto readPath = [](const JVal *src, LinkPathSpec &dst,
+                                   const LinkPathSpec &fallback) {
+                    if(!src || src->type != JVal::Obj)
+                        return;
+                    dst.delay = static_cast<uint64_t>(
+                        src->N("delay", static_cast<double>(fallback.delay)));
+                    dst.rateBps = static_cast<uint64_t>(
+                        src->N("rate", static_cast<double>(fallback.rateBps)));
+                    dst.lossPct = src->N("lossPct", fallback.lossPct);
+                    dst.dupPct = src->N("dupPct", fallback.dupPct);
+                    dst.jitter = static_cast<uint64_t>(
+                        src->N("jitter", static_cast<double>(fallback.jitter)));
+                    dst.ber = src->N("ber", fallback.ber);
+                };
+                readPath(ab, ls.aToB, ls.aToB);
+                readPath(ba, ls.bToA, ls.bToA);
+            }
             spec.links.push_back(std::move(ls));
         }
     }

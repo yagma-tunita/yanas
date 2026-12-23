@@ -64,7 +64,7 @@ namespace
         { "dhcp-snooping-status", "dhcp-snooping-status <switch>" },
         { "set-bridge", "set-bridge <switch> <priority>" },
         { "stp-status", "stp-status <switch>" },
-        { "set-link", "set-link <dev:idx> down|up|rate|loss|dup|jitter|mtu|clear ..." },
+        { "set-link", "set-link <dev:idx> down|up | rate|delay|loss|dup|jitter|ber <value> [a|b] | mtu <bytes> | clear [a|b]" },
         { "set-port", "set-port <dev:idx> down|up | mtbf <seconds> [mttr <seconds>]" },
         { "set-device", "set-device <name> down|up | mtbf <seconds> [mttr <seconds>]" },
         { "fault", "fault at <time> <dev:idx|device> down|up | every <period> <target> down|up [<count>] | flap <dev:idx> <down> <up> | crash at <time> <targets...> [recover <duration>] [cold|warm] | crash every <period> <targets...> [...] | list | clear" },

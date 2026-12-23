@@ -11,9 +11,29 @@
 
 void Link::SetScheduler(Scheduler *s){ scheduler = s;}
 
-void Link::SetDelay(uint64_t d){ delay = d;}
+namespace
+{
+    double ClampPercent(double pct)
+    {
+        return pct < 0.0 ? 0.0 : (pct > 100.0 ? 100.0 : pct);
+    }
+}
 
-void Link::SetRate(uint64_t bps){ rateBps = bps;}
+void Link::SetDelay(uint64_t d)
+{
+    path[0].delay = d;
+    path[1].delay = d;
+}
+
+void Link::SetDelay(int dir, uint64_t d) { Path(dir).delay = d; }
+
+void Link::SetRate(uint64_t bps)
+{
+    path[0].rateBps = bps;
+    path[1].rateBps = bps;
+}
+
+void Link::SetRate(int dir, uint64_t bps) { Path(dir).rateBps = bps; }
 
 uint64_t Link::FreeAt(Port *from) const
 {
@@ -21,14 +41,15 @@ uint64_t Link::FreeAt(Port *from) const
     return busyUntil[dir];
 }
 
-uint64_t Link::SerializationTicks(const EthernetFrame &frame) const
+uint64_t Link::SerializationTicks(const EthernetFrame &frame, int dir) const
 {
-    if(rateBps == 0)
+    const uint64_t rate = Path(dir).rateBps;
+    if(rate == 0)
         return 0;
     uint64_t bytes = uint64_t(8) + 14 + frame.payload.size() +
                      (frame.hasVlanTag ? 4 : 0) + 4;
     uint64_t bits = bytes * 8;
-    uint64_t ticks = bits * kSecond / rateBps;
+    uint64_t ticks = bits * kSecond / rate;
     if(ticks == 0 && bits > 0)
         ticks = 1;
     return ticks;
@@ -36,32 +57,52 @@ uint64_t Link::SerializationTicks(const EthernetFrame &frame) const
 
 void Link::SetLoss(double pct)
 {
-    lossPct = pct < 0.0 ? 0.0 : (pct > 100.0 ? 100.0 : pct);
+    path[0].lossPct = ClampPercent(pct);
+    path[1].lossPct = ClampPercent(pct);
 }
+
+void Link::SetLoss(int dir, double pct) { Path(dir).lossPct = ClampPercent(pct); }
 
 void Link::SetDup(double pct)
 {
-    dupPct = pct < 0.0 ? 0.0 : (pct > 100.0 ? 100.0 : pct);
+    path[0].dupPct = ClampPercent(pct);
+    path[1].dupPct = ClampPercent(pct);
 }
+
+void Link::SetDup(int dir, double pct) { Path(dir).dupPct = ClampPercent(pct); }
 
 void Link::SetJitter(uint64_t max)
 {
-    jitter = max;
+    path[0].jitter = max;
+    path[1].jitter = max;
 }
 
-void Link::ClearImpair()
+void Link::SetJitter(int dir, uint64_t max) { Path(dir).jitter = max; }
+
+void Link::ClearImpair(int dir)
 {
-    lossPct = 0.0;
-    dupPct = 0.0;
-    jitter = 0;
-    ber = 0.0;
+    for(int d = 0; d < 2; ++d)
+    {
+        if(dir >= 0 && dir != d)
+            continue;
+        path[d].lossPct = 0.0;
+        path[d].dupPct = 0.0;
+        path[d].jitter = 0;
+        path[d].ber = 0.0;
+    }
 }
 
 void Link::SetBer(double rate)
 {
+    SetBer(0, rate);
+    SetBer(1, rate);
+}
+
+void Link::SetBer(int dir, double rate)
+{
     if(rate < 0.0 || rate > 1e-2)
         throw std::invalid_argument("ber must be 0..1e-2");
-    ber = rate;
+    Path(dir).ber = rate;
 }
 
 void Link::SetUp(bool up)
@@ -72,9 +113,25 @@ void Link::SetUp(bool up)
     Port *ends[2] = { A, B };
     for(Port *p : ends)
     {
+        if(!p) continue;
+        // Discard frames that crossed the link in its previous incarnation,
+        // and cancel queue events scheduled for that incarnation.
+        p->InvalidateIngress();
+        ++p->queue.gen;
+        p->queue.drainPending = false;
+    }
+    for(Port *p : ends)
+    {
         if(!p || !p->owner) continue;
-        if(up) p->owner->OnLinkUp(p);
-        else   p->owner->OnLinkDown(p);
+        if(up)
+        {
+            p->owner->OnLinkUp(p);
+            p->ScheduleQueueDrain();
+        }
+        else
+        {
+            p->owner->OnLinkDown(p);
+        }
     }
 }
 
@@ -94,11 +151,13 @@ void Link::Transmit(Port *from, const FramePtr &frame)
 
     int dir = (from == A) ? 0 : 1;
 
-    if(ber > 0.0)
+    const LinkPath &lp = Path(dir);
+
+    if(lp.ber > 0.0)
     {
         uint64_t frameBits = (uint64_t(8) + 14 + frame->payload.size() +
                               (frame->hasVlanTag ? 4 : 0) + 4) * 8;
-        double perr = 1.0 - std::pow(1.0 - ber, double(frameBits));
+        double perr = 1.0 - std::pow(1.0 - lp.ber, double(frameBits));
         std::uniform_real_distribution<double> dist(0.0, 1.0);
         if(dist(rng) < perr)
         {
@@ -108,10 +167,10 @@ void Link::Transmit(Port *from, const FramePtr &frame)
         }
     }
 
-    if(lossPct > 0.0)
+    if(lp.lossPct > 0.0)
     {
         std::uniform_real_distribution<double> dist(0.0, 100.0);
-        if(dist(rng) < lossPct)
+        if(dist(rng) < lp.lossPct)
         {
             ++drops[dir];
             from->CountDrop(DropReason::Loss);
@@ -120,9 +179,9 @@ void Link::Transmit(Port *from, const FramePtr &frame)
     }
 
     uint64_t extra = 0;
-    if(jitter > 0)
+    if(lp.jitter > 0)
     {
-        std::uniform_int_distribution<uint64_t> dist(0, jitter);
+        std::uniform_int_distribution<uint64_t> dist(0, lp.jitter);
         extra = dist(rng);
     }
 
@@ -137,7 +196,7 @@ void Link::Transmit(Port *from, const FramePtr &frame)
     auto sendFrame = [&](const FramePtr &f) {
         uint64_t now = scheduler != nullptr ? scheduler->Now() : 0;
         uint64_t start = busyUntil[dir] > now ? busyUntil[dir] : now;
-        uint64_t serialization = SerializationTicks(*f);
+        uint64_t serialization = SerializationTicks(*f, dir);
         uint64_t nicCap = from ? from->nicRateBps : 0;
         if(nicCap > 0)
         {
@@ -155,14 +214,14 @@ void Link::Transmit(Port *from, const FramePtr &frame)
         ++frames[dir];
         bytes[dir] += frameLen;
         busyUntil[dir] = start + serialization;
-        uint64_t due = start + serialization + delay + extra - now;
+        uint64_t due = start + serialization + lp.delay + extra - now;
         if(scheduler != nullptr)
             scheduler->TapFrame(now, *f);
         scheduleDelivery(f, due);
-        if(dupPct > 0.0)
+        if(lp.dupPct > 0.0)
         {
             std::uniform_real_distribution<double> dist(0.0, 100.0);
-            if(dist(rng) < dupPct)
+            if(dist(rng) < lp.dupPct)
                 scheduleDelivery(f, due);
         }
     };

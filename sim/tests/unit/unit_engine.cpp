@@ -293,7 +293,15 @@ static void TestJsonRoundTrip() {
   t.AddEndDevice("B");
   t.AddPort("A", Mac("aa:aa:aa:aa:aa:01"), Ipv4("10.0.0.1"), 24);
   t.AddPort("B", Mac("aa:aa:aa:aa:aa:02"), Ipv4("10.0.0.2"), 24);
-  t.Connect("A", 0, "B", 0);
+  Link *link = t.Connect("A", 0, "B", 0);
+  link->SetDelay(0, 111);
+  link->SetDelay(1, 222);
+  link->SetRate(0, 1000000000ull);
+  link->SetRate(1, 10000000000ull);
+  link->SetLoss(0, 1.25);
+  link->SetDup(1, 0.5);
+  link->SetJitter(0, 77);
+  link->SetBer(1, 2e-6);
   Port *pa = t.FindPort("A", 0);
   CHECK(pa != nullptr);
   pa->hasIp6 = true;
@@ -303,6 +311,11 @@ static void TestJsonRoundTrip() {
   layout["A"] = std::make_pair(10, 20);
   std::string err;
   CHECK(SaveTopologyJson(t, TmpPath("yanas_unit.yn").c_str(), layout, err));
+  std::ifstream saved(TmpPath("yanas_unit.yn").c_str());
+  std::stringstream savedText;
+  savedText << saved.rdbuf();
+  CHECK(savedText.str().find("\"aToB\":") != std::string::npos);
+  CHECK(savedText.str().find("\"lossPct\":1.25") != std::string::npos);
   std::vector<std::string> cmds;
   LayoutMap parsed;
   std::string err2;
@@ -311,13 +324,33 @@ static void TestJsonRoundTrip() {
   CHECK(parsed.count("A") == 1);
   bool hasIpv6 = false;
   bool hasQueue = false;
+  bool hasDirectionalDelay = false;
+  bool hasDirectionalLoss = false;
+  bool hasDirectionalDup = false;
+  bool hasDirectionalJitter = false;
+  bool hasDirectionalBer = false;
   for (const std::string &c : cmds)
   {
     if (c == "set-ip6 A:0 2001:db8::1/64")
       hasIpv6 = true;
     if (c == "port-queue A:0 on 1000 5 ecn 200")
       hasQueue = true;
+    if (c == "set-link A:0 delay 222ns b")
+      hasDirectionalDelay = true;
+    if (c == "set-link A:0 loss 1.25 a")
+      hasDirectionalLoss = true;
+    if (c == "set-link A:0 dup 0.5 b")
+      hasDirectionalDup = true;
+    if (c == "set-link A:0 jitter 77ns a")
+      hasDirectionalJitter = true;
+    if (c == "set-link A:0 ber 2e-06 b")
+      hasDirectionalBer = true;
   }
+  CHECK(hasDirectionalDelay);
+  CHECK(hasDirectionalLoss);
+  CHECK(hasDirectionalDup);
+  CHECK(hasDirectionalJitter);
+  CHECK(hasDirectionalBer);
   CHECK(hasIpv6);
   CHECK(hasQueue);
   CHECK(!ParseConfigJson(TmpPath("yanas_missing.yn").c_str(), cmds, parsed,

@@ -2,6 +2,25 @@
 
 All notable changes to yanas net are recorded here.
 
+## Unreleased — hardware and lifecycle hardening
+
+- Directional link model: every link owns `a→b` and `b→a` `LinkPath` values.
+  `set-link <dev:idx> <rate|delay|loss|dup|jitter|ber> <value> [a|b]` and
+  `clear [a|b]` update one direction while the old two-token form remains
+  symmetric. `links`, `describe`, `link-stats`, typed `ExperimentSpec`, JSON
+  scenes and save/load state all preserve asymmetric parameters.
+- Lifecycle generations for frame delivery and queue drains: a frame in
+  transit on a link that goes down/up, a port that goes down/up, or a node that
+  crashes/boots is dropped as a stale incarnation; cached drain events from an
+  earlier queue incarnation cannot serve, drop or release frames of the new
+  queue. This prevents delayed/duplicate delivery and double buffer release.
+- `Topology::Connect` validates unknown ports first and never dereferences
+  null; failed connection attempts leave no objects behind. Added the
+  MAC `std::nullptr_t` deleted overload to turn accidental `Mac(0)` construction
+  into a compile-time error.
+- RED/GRED byte-weighted average queue depth is updated on each arrival rather
+  than once per drain, fixing drops and ECN marking after bursts.
+
 ## 0.2.2 — 2026-12-21
 
 - Project consolidation: this simulator is the `sim` component of the

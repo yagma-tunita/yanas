@@ -46,6 +46,7 @@ bool Device::Crash(uint64_t now)
         return false;
     lifecycle.crashed = true;
     ++lifecycle.crashes;
+    ++lifecycle.epoch;
     lifecycle.lastCrashAt = now;
     lldpNeighbors.clear();
     OnCrash(now);
@@ -67,7 +68,7 @@ bool Device::Crash(uint64_t now)
         }
         if(portBytes)
             ReleaseBuffer(portBytes);
-        p->queue.drainPending = false;
+        p->DiscardQueued();
         for(std::size_t i = 0; i < 8; ++i)
         {
             p->pfc.pausedUntil[i] = 0;
@@ -95,9 +96,20 @@ bool Device::Boot(bool cold, uint64_t now)
         if(p)
             p->SetDeviceDown(false);
     if(cold)
+    {
+        if(snmpV3Boots < 0x7FFFFFFF)
+            ++snmpV3Boots;
+        snmpV3Start = now;
+    }
+    if(cold)
         OnColdBoot(now);
     else
         OnWarmBoot(now);
+    if(lldpEnabled)
+    {
+        ++lldpGen;
+        LldpTick(lldpGen);
+    }
     return true;
 }
 
@@ -129,7 +141,7 @@ void Device::SetLldp(bool on)
 
 void Device::LldpTick(uint64_t gen)
 {
-    if(!lldpEnabled || gen != lldpGen)
+    if(!lldpEnabled || gen != lldpGen || lifecycle.crashed)
         return;
 
     for(Port *p : portList)
@@ -142,7 +154,7 @@ void Device::LldpTick(uint64_t gen)
 
 void Device::SendLldp(Port *port)
 {
-    if(!port || !port->link)
+    if(!port || !port->link || !port->link->IsUp() || lifecycle.crashed)
         return;
 
     LldpFrame frame;

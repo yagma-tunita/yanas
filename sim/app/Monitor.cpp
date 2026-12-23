@@ -535,7 +535,7 @@ bool WriteMonitorSnapshot(const std::string &path, Topology &topo, Engine &engin
                 << "|" << (p->link && p->link->enabled ? "up" : "down") << "|"
                 << p->counters.rx << "|" << p->counters.tx << "|"
                 << p->counters.drop << "|"
-                << (p->link ? p->link->rateBps : 0) << "|"
+                << (p->link ? p->link->RateFrom(p) : 0) << "|"
                 << (p->link ? p->link->frames[p->link->A == p ? 0 : 1] : 0) << "|"
                 << (p->link ? p->link->bytes[p->link->A == p ? 0 : 1] : 0) << "|"
                 << (p->link ? p->link->drops[p->link->A == p ? 0 : 1] : 0) << "|"

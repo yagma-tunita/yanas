@@ -3,6 +3,22 @@
 All notable changes to the yanas project are recorded here. Component-level
 changes remain in `sim/CHANGELOG.md` and, from 0.3 onward, `dcn/CHANGELOG.md`.
 
+## Unreleased — hardware and lifecycle hardening
+
+- Links now model independent A→B and B→A paths: delay, rate, loss, duplicate
+  rate, jitter and BER can be configured per direction with `set-link ... a|b`.
+  The paths round-trip through typed experiment specs, JSON scenes and saved
+  state, and the asymmetric settings are shown by `links`/`describe`.
+- Port, link and node lifecycle changes now invalidate the right events and
+  in-flight frames. Queue drains left over from a port bounce, link bounce,
+  port down or crash can no longer drain or double-release a later queue, and
+  frames already serialising across a bounced link are discarded instead of
+  being delivered into the new incarnation. This also fixes shared-buffer
+  accounting across crash/boot and link-failure scenarios.
+- Connection creation rejects missing ports before dereferencing them;
+  RED average queue depth is updated by byte-weighted arrival deltas; and the
+  MAC address constructor rejects accidental null-pointer construction.
+
 ## 0.2.2 — 2026-12-21
 
 - Consolidated the project under the **yanas** name and version `0.2.2`.

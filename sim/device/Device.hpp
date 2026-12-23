@@ -35,6 +35,9 @@ struct Device
         uint64_t downTicks = 0;
         uint64_t crashDroppedFrames = 0;
         uint64_t crashDroppedBytes = 0;
+        // Advances on every crash so delayed deliveries from a previous
+        // incarnation cannot reach a rebooted device.
+        uint64_t epoch = 0;
     };
 
     std::vector<Port*> portList;

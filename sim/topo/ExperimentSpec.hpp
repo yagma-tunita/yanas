@@ -26,6 +26,16 @@ struct PortSpec
     uint64_t nicRateBps = 0;
 };
 
+struct LinkPathSpec
+{
+    uint64_t delay = Seconds(1);
+    uint64_t rateBps = 10000000000ull;
+    double lossPct = 0.0;
+    double dupPct = 0.0;
+    uint64_t jitter = 0;
+    double ber = 0.0;
+};
+
 struct LinkSpec
 {
     std::string aDevice;
@@ -34,6 +44,18 @@ struct LinkSpec
     int bPort = 0;
     uint64_t delay = Seconds(1);
     uint64_t rateBps = 10000000000ull;
+    // Optional directional model. If set, aToB/bToA are authoritative and
+    // the legacy delay/rate fields above are only used for compatibility.
+    bool hasDirections = false;
+    LinkPathSpec aToB;
+    LinkPathSpec bToA;
+
+    LinkSpec() = default;
+    LinkSpec(const std::string &a, int ap, const std::string &b, int bp,
+             uint64_t d = Seconds(1),
+             uint64_t rate = 10000000000ull)
+        : aDevice(a), aPort(ap), bDevice(b), bPort(bp),
+          delay(d), rateBps(rate) {}
 };
 
 struct SwitchSpec
