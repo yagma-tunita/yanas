@@ -5,12 +5,14 @@ changes remain in `sim/CHANGELOG.md` and, from 0.3 onward, `dcn/CHANGELOG.md`.
 
 ## Unreleased — hardware and lifecycle hardening
 
-- Added the independent `ysdb/` component (`ysdb`, yanas db) at 0.1.0:
-  embedded time-aware wide-column database with `.yb` + `.yb.log` segmented
-  storage, SST/Manifest/Compaction, named snapshots, eventual-consistency
-  log catch-up, SQL subset, CLI, Rust/C ABI and its own version, build,
-  license, documentation and release line. `ysdb` is isolated from `sim` and
-  `dcn` at build time; `dcn -> ysdb` integration is optional and C ABI only.
+- Added the in-tree `ysdb/` component (embedded wide-column database) to the
+  `yanas` repository: `.yb` + `.yb.log` segmented storage, SST/Manifest/
+  Compaction, named snapshots, eventual-consistency log catch-up, SQL subset,
+  CLI, Rust/C ABI and its own tests/build/version line. It is integrated as a
+  `yanas` component and is not declared/published as a standalone release yet;
+  standalone release is deferred until after yanas 1.0. `ysdb` is isolated from
+  `sim` and `dcn` at build time; `dcn -> ysdb` integration is optional and C
+  ABI only.
 
 - Links now model independent A→B and B→A paths: delay, rate, loss, duplicate
   rate, jitter and BER can be configured per direction with `set-link ... a|b`.

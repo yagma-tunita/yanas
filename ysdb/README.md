@@ -6,8 +6,12 @@ subset, multi-version cells, TTL, `AS OF`/`AS KNOWN` queries, crash recovery
 and a C ABI. It is an independent component of `yanas`: it has its own version,
 build, tests and release assets, and nothing in `sim` or `dcn` requires it.
 
-Current status: **0.1.0** implementation (storage engine, temporal SQL, CLI,
-C ABI and tests). See [`docs/DESIGN.md`](docs/DESIGN.md) for the design.
+Current status: **in-tree component of `yanas`** (0.1.0 implementation:
+storage engine, temporal SQL, CLI, C ABI and tests). It lives inside the
+`yanas` repository and depends on the `yanas` repository for build/release
+integration; it is **not published as a standalone release yet** — standalone
+publishing is deferred until after `yanas` 1.0. See
+[`docs/DESIGN.md`](docs/DESIGN.md) for the design.
 
 ## Features
 
@@ -169,7 +173,9 @@ For a database path `<db>.yb`:
   `dcn`.
 - Dependency direction: `dcn -> ysdb` is optional and only through the C ABI;
   `sim` never depends on `ysdb`; `ysdb` never depends on `sim` or `dcn`.
-- `ysdb` has its own version line, tests and release assets.
+- `ysdb` has its own version line and tests inside the `yanas` repository;
+  release distribution is through `yanas` for now, with standalone assets
+  deferred until after `yanas` 1.0.
 
 ## License
 
