@@ -1,8 +1,10 @@
-﻿use crate::core::crc32c::crc32c;
+use crate::core::compress::{compress, decompress};
+use crate::core::crc32c::crc32c;
 use crate::core::error::{Err, ErrCode};
 use crate::core::fs::{FileOps, FileSystem};
 
 pub const LOG_RECORD_WRITE: u8 = 1;
+pub const LOG_RECORD_WRITE_COMPRESSED: u8 = 2;
 pub const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 const RECORD_HEADER_BYTES: usize = 9;
 
@@ -293,16 +295,27 @@ pub fn encode_record(batch: &LogBatch) -> Result<Vec<u8>, Err> {
     if payload.len() > MAX_RECORD_BYTES {
         return Err(invalid("wal record exceeds 64 MiB limit"));
     }
-    let mut body = Vec::with_capacity(1 + 4 + payload.len());
-    body.push(LOG_RECORD_WRITE);
-    body.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    body.extend_from_slice(&payload);
+    let (kind, stored) = if payload.len() >= 64
+        && let Some(compressed) = compress(&payload)
+        && compressed.len() < payload.len()
+    {
+        (LOG_RECORD_WRITE_COMPRESSED, compressed)
+    } else {
+        (LOG_RECORD_WRITE, payload)
+    };
+    if stored.len() > MAX_RECORD_BYTES {
+        return Err(invalid("wal record exceeds 64 MiB limit"));
+    }
+    let mut body = Vec::with_capacity(1 + 4 + stored.len());
+    body.push(kind);
+    body.extend_from_slice(&(stored.len() as u32).to_le_bytes());
+    body.extend_from_slice(&stored);
     let crc = crc32c(&body);
     let mut out = Vec::with_capacity(4 + body.len());
     out.extend_from_slice(&body[0..1]);
     out.extend_from_slice(&body[1..5]);
     out.extend_from_slice(&crc.to_le_bytes());
-    out.extend_from_slice(&payload);
+    out.extend_from_slice(&stored);
     Ok(out)
 }
 
@@ -310,7 +323,7 @@ pub fn decode_record(record: &[u8]) -> Result<LogBatch, Err> {
     if record.len() < RECORD_HEADER_BYTES {
         return Err(corrupt("truncated wal record"));
     }
-    if record[0] != LOG_RECORD_WRITE {
+    if record[0] != LOG_RECORD_WRITE && record[0] != LOG_RECORD_WRITE_COMPRESSED {
         return Err(corrupt("unknown wal record type"));
     }
     let len = u32::from_le_bytes([record[1], record[2], record[3], record[4]]) as usize;
@@ -330,18 +343,116 @@ pub fn decode_record(record: &[u8]) -> Result<LogBatch, Err> {
             "wal crc mismatch: expected {stored_crc:08x}, got {actual_crc:08x}"
         )));
     }
-    decode_payload(&record[RECORD_HEADER_BYTES..])
+    let raw = &record[RECORD_HEADER_BYTES..];
+    let payload = if record[0] == LOG_RECORD_WRITE_COMPRESSED {
+        decompress(raw, MAX_RECORD_BYTES)?
+    } else {
+        raw.to_vec()
+    };
+    decode_payload(&payload)
 }
 
+pub fn decode_stream(bytes: &[u8], mode: ReplayMode) -> Result<Vec<LogBatch>, Err> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let remaining = bytes.len() - pos;
+        if remaining < RECORD_HEADER_BYTES {
+            if mode == ReplayMode::Lenient {
+                break;
+            }
+            return Err(corrupt("truncated log stream tail"));
+        }
+        let len = u32::from_le_bytes([
+            bytes[pos + 1],
+            bytes[pos + 2],
+            bytes[pos + 3],
+            bytes[pos + 4],
+        ]) as usize;
+        if (bytes[pos] != LOG_RECORD_WRITE && bytes[pos] != LOG_RECORD_WRITE_COMPRESSED)
+            || len > MAX_RECORD_BYTES
+        {
+            return Err(corrupt("bad log stream record"));
+        }
+        let end = pos + RECORD_HEADER_BYTES + len;
+        if end > bytes.len() {
+            if mode == ReplayMode::Lenient {
+                break;
+            }
+            return Err(corrupt("truncated log stream record"));
+        }
+        let batch = decode_record(&bytes[pos..end])?;
+        out.push(batch);
+        pos = end;
+    }
+    Ok(out)
+}
+
+const LOG_META_MAGIC: &[u8; 8] = b"YDBLMETA";
+pub const LOG_META_BYTES: usize = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogMeta {
+    pub max_seq: u64,
+    pub seg_len: Option<u64>,
+}
+
+pub fn encode_log_meta(max_seq: u64, seg_len: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(LOG_META_BYTES);
+    out.extend_from_slice(LOG_META_MAGIC);
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&max_seq.to_le_bytes());
+    out.extend_from_slice(&seg_len.to_le_bytes());
+    let crc = crc32c(&out);
+    out.extend_from_slice(&crc.to_le_bytes());
+    out
+}
+
+pub fn decode_log_meta(bytes: &[u8]) -> Option<LogMeta> {
+    if bytes.len() < 24 || &bytes[0..8] != LOG_META_MAGIC {
+        return None;
+    }
+    let version = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+    match version {
+        1 if bytes.len() == 24 => {
+            let stored = u32::from_le_bytes(bytes[20..24].try_into().ok()?);
+            if crc32c(&bytes[0..20]) != stored {
+                return None;
+            }
+            Some(LogMeta {
+                max_seq: u64::from_le_bytes(bytes[12..20].try_into().ok()?),
+                seg_len: None,
+            })
+        }
+        2 if bytes.len() == LOG_META_BYTES => {
+            let stored = u32::from_le_bytes(bytes[28..32].try_into().ok()?);
+            if crc32c(&bytes[0..28]) != stored {
+                return None;
+            }
+            Some(LogMeta {
+                max_seq: u64::from_le_bytes(bytes[12..20].try_into().ok()?),
+                seg_len: Some(u64::from_le_bytes(bytes[20..28].try_into().ok()?)),
+            })
+        }
+        _ => None,
+    }
+}
 pub fn append_batch(
     file: &mut dyn FileOps,
     batch: &LogBatch,
     sync: SyncMode,
 ) -> Result<usize, Err> {
     let record = encode_record(batch)?;
-    file.append(&record)?;
-    if sync == SyncMode::Full {
-        file.sync()?;
+    let start = file.len()?;
+    if let Err(e) = file.append(&record) {
+        let _ = file.truncate(start);
+        return Err(e);
+    }
+    if sync == SyncMode::Full
+        && let Err(e) = file.sync()
+    {
+        let _ = file.truncate(start);
+        return Err(e);
     }
     Ok(record.len())
 }
@@ -349,6 +460,21 @@ pub fn append_batch(
 pub fn replay_file(
     file: &mut dyn FileOps,
     mode: ReplayMode,
+) -> Result<(Vec<LogBatch>, RecoveryReport), Err> {
+    replay_file_with(file, mode, true)
+}
+
+pub fn replay_file_readonly(
+    file: &mut dyn FileOps,
+    mode: ReplayMode,
+) -> Result<(Vec<LogBatch>, RecoveryReport), Err> {
+    replay_file_with(file, mode, false)
+}
+
+fn replay_file_with(
+    file: &mut dyn FileOps,
+    mode: ReplayMode,
+    truncate_tail: bool,
 ) -> Result<(Vec<LogBatch>, RecoveryReport), Err> {
     let total = file.len()? as usize;
     let mut data = vec![0u8; total];
@@ -374,11 +500,16 @@ pub fn replay_file(
     while pos < total {
         let remaining = total - pos;
         if remaining < RECORD_HEADER_BYTES {
+            if mode == ReplayMode::Strict {
+                return Err(corrupt(format!(
+                    "truncated wal stream record at offset {pos}"
+                )));
+            }
             report.truncated_tail_bytes = remaining as u64;
             break;
         }
         let kind = data[pos];
-        if kind != LOG_RECORD_WRITE {
+        if kind != LOG_RECORD_WRITE && kind != LOG_RECORD_WRITE_COMPRESSED {
             return Err(corrupt(format!(
                 "unknown wal record type {kind} at offset {pos}"
             )));
@@ -391,6 +522,12 @@ pub fn replay_file(
             )));
         }
         if remaining < RECORD_HEADER_BYTES + len {
+            if mode == ReplayMode::Strict {
+                return Err(corrupt(format!(
+                    "truncated wal record at offset {pos}: need {} bytes, have {remaining}",
+                    RECORD_HEADER_BYTES + len
+                )));
+            }
             report.truncated_tail_bytes = remaining as u64;
             break;
         }
@@ -410,8 +547,13 @@ pub fn replay_file(
                 "wal crc mismatch at offset {pos}: expected {stored_crc:08x}, got {actual_crc:08x}"
             )));
         }
-        let payload = &data[pos + RECORD_HEADER_BYTES..record_end];
-        let batch = decode_payload(payload)?;
+        let raw_payload = &data[pos + RECORD_HEADER_BYTES..record_end];
+        let payload = if kind == LOG_RECORD_WRITE_COMPRESSED {
+            decompress(raw_payload, MAX_RECORD_BYTES)?
+        } else {
+            raw_payload.to_vec()
+        };
+        let batch = decode_payload(&payload)?;
         if let Some(seq) = batch.last_seq() {
             report.max_seq = Some(report.max_seq.map_or(seq, |old| old.max(seq)));
         }
@@ -420,7 +562,7 @@ pub fn replay_file(
         pos = record_end;
         report.valid_bytes = pos as u64;
     }
-    if report.truncated_tail_bytes > 0 {
+    if truncate_tail && report.truncated_tail_bytes > 0 {
         file.truncate(report.valid_bytes)?;
     }
     Ok((batches, report))
@@ -580,5 +722,135 @@ mod tests {
             ErrCode::Corrupt
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    struct FuzzRng(u64);
+    impl FuzzRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn bytes(&mut self, max: usize) -> Vec<u8> {
+            let n = (self.next() as usize) % (max + 1);
+            (0..n).map(|_| self.next() as u8).collect()
+        }
+    }
+
+    fn random_batch(rng: &mut FuzzRng, seq: u64) -> LogBatch {
+        let n = 1 + (rng.next() as usize) % 6;
+        let mut ops = Vec::new();
+        for _ in 0..n {
+            let table = format!("t{}", rng.next() % 4);
+            match rng.next() % 4 {
+                0 => ops.push(LogOp::Put {
+                    table,
+                    cf_id: rng.next() as u32,
+                    ts: rng.next(),
+                    row_key: rng.bytes(16),
+                    qualifier: rng.bytes(8),
+                    value: rng.bytes(32),
+                }),
+                1 => ops.push(LogOp::Delete {
+                    table,
+                    cf_id: rng.next() as u32,
+                    ts: rng.next(),
+                    row_key: rng.bytes(16),
+                    qualifier: rng.bytes(8),
+                }),
+                2 => ops.push(LogOp::CreateTable {
+                    name: table,
+                    schema: rng.bytes(24),
+                }),
+                _ => ops.push(LogOp::DropTable { name: table }),
+            }
+        }
+        LogBatch {
+            seq_first: seq,
+            ops,
+        }
+    }
+
+    #[test]
+    fn deterministic_fuzz_log_roundtrip_and_decode_no_panic() {
+        let mut rng = FuzzRng(0xfeed_face_cafe_beef);
+        let mut seq = 1u64;
+        for _ in 0..500 {
+            let batch = random_batch(&mut rng, seq);
+            let rec = encode_record(&batch).unwrap();
+            assert_eq!(decode_record(&rec).unwrap(), batch);
+            let mut stream = rec.clone();
+            stream.extend_from_slice(&encode_record(&batch).unwrap());
+            let decoded = decode_stream(&stream, ReplayMode::Strict).unwrap();
+            assert_eq!(decoded.len(), 2);
+            assert_eq!(decoded[0], batch);
+            seq += batch.ops.len() as u64 + 1;
+        }
+        for _ in 0..3000 {
+            let raw = rng.bytes(160);
+            let _ = decode_record(&raw);
+            let _ = decode_stream(&raw, ReplayMode::Lenient);
+            let _ = decode_stream(&raw, ReplayMode::Strict);
+        }
+        let dir = temp_test_dir("wal_fuzz_replay");
+        let path = dir.join("fuzz.wal");
+        let fs = StdFs::new();
+        for i in 0..150 {
+            let raw = rng.bytes(192);
+            std::fs::write(&path, &raw).unwrap();
+            let _ = replay_wal_file(&fs, &path, ReplayMode::Lenient);
+            std::fs::write(&path, &raw).unwrap();
+            let _ = replay_wal_file(&fs, &path, ReplayMode::Strict);
+            if i % 25 == 0 {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod compression_tests {
+    use super::*;
+
+    #[test]
+    fn compressible_wal_record_roundtrip_and_stream_mode() {
+        let batch = LogBatch {
+            seq_first: 42,
+            ops: vec![LogOp::Put {
+                table: "devices".into(),
+                cf_id: 1,
+                ts: 123456,
+                row_key: b"device-00001".to_vec(),
+                qualifier: b"payload".to_vec(),
+                value: b"AAAAAAAAAAAAAAAA".repeat(256),
+            }],
+        };
+        let rec = encode_record(&batch).unwrap();
+        assert_eq!(rec[0], LOG_RECORD_WRITE_COMPRESSED);
+        assert!(rec.len() < 1024, "record should shrink: {}", rec.len());
+        assert_eq!(decode_record(&rec).unwrap(), batch);
+        let mut stream = rec.clone();
+        stream.extend_from_slice(&encode_record(&batch).unwrap());
+        let decoded = decode_stream(&stream, ReplayMode::Strict).unwrap();
+        assert_eq!(decoded, vec![batch.clone(), batch]);
+        // Torn compressed record tails are rejected in strict mode / skipped
+        // as tails in lenient mode, never decoded partially.
+        for cut in [1usize, 5, rec.len() / 2, rec.len() - 1] {
+            assert_eq!(
+                decode_record(&rec[..cut]).unwrap_err().read_code(),
+                ErrCode::Corrupt
+            );
+            let _ = decode_stream(&rec[..cut], ReplayMode::Lenient);
+        }
+        // Corrupt compressed payload with valid CRC fails decompression/layout.
+        let mut bad = rec.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 0xFF;
+        assert_eq!(
+            decode_record(&bad).unwrap_err().read_code(),
+            ErrCode::Corrupt
+        );
     }
 }

@@ -1,0 +1,12 @@
+﻿ysdb 1.0.0 verification run
+root: D:\yanas\ysdb
+PASS gate1_crash
+PASS gate2_corruption
+PASS gate3_fuzz
+PASS gate4_concurrency
+PASS gate5_sim
+PASS gate6_bench
+PASS gate7_cli_sql
+PASS gate7_c_abi
+PASS gate8_compat
+PASS gate9_hardening

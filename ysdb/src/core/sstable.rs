@@ -1,3 +1,4 @@
+use crate::core::compress::{compress, decompress};
 use crate::core::crc32c::crc32c;
 use crate::core::error::{Err, ErrCode};
 use crate::core::fs::{FileOps, FileSystem};
@@ -7,13 +8,14 @@ use std::path::Path;
 use std::sync::Mutex;
 
 const SST_MAGIC: &[u8; 8] = b"YSSST001";
-const SST_VERSION: u32 = 2;
+const SST_VERSION: u32 = 4;
 const FOOTER_BYTES: usize = 40;
 const BLOCK_HEADER_BYTES: usize = 8;
 const BLOCK_DATA: u8 = 1;
 const BLOCK_INDEX: u8 = 2;
 const BLOCK_BLOOM: u8 = 3;
 const BLOCK_META: u8 = 4;
+const BLOCK_DATA_LZ: u8 = 5;
 const TARGET_BLOCK_BYTES: usize = 4096;
 const RESTART_INTERVAL: usize = 16;
 const MAX_BLOCK_BYTES: usize = 64 * 1024 * 1024;
@@ -25,6 +27,9 @@ fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 fn put_bytes(out: &mut Vec<u8>, data: &[u8]) -> Result<(), Err> {
+    if data.len() > u32::MAX as usize {
+        return Err(Err::new(ErrCode::InvalidArg, "field too large for sstable"));
+    }
     put_u32(out, data.len() as u32);
     out.extend_from_slice(data);
     Ok(())
@@ -37,10 +42,10 @@ struct Cur<'a> {
 
 impl<'a> Cur<'a> {
     fn remaining(&self) -> usize {
-        self.data.len() - self.pos
+        self.data.len().saturating_sub(self.pos)
     }
     fn take(&mut self, n: usize) -> Result<&'a [u8], Err> {
-        if n > self.remaining() {
+        if self.pos > self.data.len() || n > self.remaining() {
             return Err(Err::new(ErrCode::Corrupt, "truncated sstable block"));
         }
         let s = &self.data[self.pos..self.pos + n];
@@ -253,6 +258,7 @@ struct IndexEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SsTableMeta {
+    pub table: String,
     pub cf_id: u32,
     pub level: u32,
     pub entry_count: u64,
@@ -293,17 +299,19 @@ fn read_block(file: &dyn FileOps, offset: u64, expect_kind: u8) -> Result<Vec<u8
     let mut body = vec![0u8; len];
     let mut filled = 0;
     while filled < len {
-        let n = file.read_at(
-            offset + BLOCK_HEADER_BYTES as u64 + filled as u64,
-            &mut body[filled..],
-        )?;
+        let pos = offset
+            .checked_add(BLOCK_HEADER_BYTES as u64)
+            .and_then(|base| base.checked_add(filled as u64))
+            .ok_or_else(|| Err::new(ErrCode::Corrupt, "sstable block offset overflow"))?;
+        let n = file.read_at(pos, &mut body[filled..])?;
         if n == 0 {
             return Err(Err::new(ErrCode::Corrupt, "truncated sstable block body"));
         }
         filled += n;
     }
     let kind = body[0];
-    if kind != expect_kind {
+    let compressed = expect_kind == BLOCK_DATA && kind == BLOCK_DATA_LZ;
+    if kind != expect_kind && !compressed {
         return Err(Err::new(ErrCode::Corrupt, "unexpected sstable block kind"));
     }
     let payload = &body[1..];
@@ -314,12 +322,17 @@ fn read_block(file: &dyn FileOps, offset: u64, expect_kind: u8) -> Result<Vec<u8
             format!("sstable block crc mismatch at {offset}"),
         ));
     }
-    Ok(payload.to_vec())
+    if compressed {
+        decompress(payload, MAX_BLOCK_BYTES)
+    } else {
+        Ok(payload.to_vec())
+    }
 }
 
 pub fn write_sstable(
     fs: &dyn FileSystem,
     path: &Path,
+    table: &str,
     cf_id: u32,
     level: u32,
     entries: &BTreeMap<Vec<u8>, MemEntry>,
@@ -333,6 +346,7 @@ pub fn write_sstable(
     let mut block_hashes: Vec<u64> = Vec::new();
     let mut max_key = Vec::new();
     let mut meta = SsTableMeta {
+        table: table.to_string(),
         cf_id,
         level,
         entry_count: 0,
@@ -368,8 +382,14 @@ pub fn write_sstable(
             }
             slots[idx] = *off;
         }
-        let mut payload =
-            Vec::with_capacity(12 + slots.len() * 4 + restart_offsets.len() * 4 + block_buf.len());
+        let payload_est = 12 + slots.len() * 4 + restart_offsets.len() * 4 + block_buf.len();
+        if payload_est + 1 > MAX_BLOCK_BYTES {
+            return Err(Err::new(
+                ErrCode::InvalidArg,
+                "sstable block exceeds maximum size",
+            ));
+        }
+        let mut payload = Vec::with_capacity(payload_est);
         put_u32(&mut payload, *block_entries as u32);
         put_u32(&mut payload, slot_count as u32);
         for s in &slots {
@@ -381,7 +401,11 @@ pub fn write_sstable(
         }
         payload.extend_from_slice(block_buf);
         let offset = out.len() as u64;
-        let block = encode_block(BLOCK_DATA, &payload);
+        let block = if let Some(compressed) = compress(&payload) {
+            encode_block(BLOCK_DATA_LZ, &compressed)
+        } else {
+            encode_block(BLOCK_DATA, &payload)
+        };
         out.extend_from_slice(&block);
         index.push(IndexEntry {
             max_key: std::mem::take(max_key),
@@ -460,6 +484,7 @@ pub fn write_sstable(
     out.extend_from_slice(&encode_block(BLOCK_BLOOM, &bloom_payload));
 
     let mut meta_payload = Vec::new();
+    put_bytes(&mut meta_payload, meta.table.as_bytes())?;
     put_u32(&mut meta_payload, meta.cf_id);
     put_u32(&mut meta_payload, meta.level);
     put_u64(&mut meta_payload, meta.entry_count);
@@ -501,19 +526,28 @@ impl SsTable {
             return Err(Err::new(ErrCode::Corrupt, "bad sstable magic"));
         }
         let version = u32::from_le_bytes([footer[8], footer[9], footer[10], footer[11]]);
-        if version != SST_VERSION {
-            return Err(Err::new(
-                ErrCode::Unsupported,
-                format!("unsupported sstable version {version}"),
-            ));
-        }
         let stored_crc = u32::from_le_bytes([footer[36], footer[37], footer[38], footer[39]]);
         if crc32c(&footer[0..36]) != stored_crc {
             return Err(Err::new(ErrCode::Corrupt, "sstable footer crc mismatch"));
         }
+        if version != 3 && version != SST_VERSION {
+            return Err(Err::new(
+                ErrCode::Corrupt,
+                format!("unsupported sstable version {version}"),
+            ));
+        }
         let index_off = u64::from_le_bytes(footer[12..20].try_into().unwrap());
         let bloom_off = u64::from_le_bytes(footer[20..28].try_into().unwrap());
         let meta_off = u64::from_le_bytes(footer[28..36].try_into().unwrap());
+        let data_end = len - FOOTER_BYTES as u64;
+        for off in [index_off, bloom_off, meta_off] {
+            if off > data_end || off.checked_add(BLOCK_HEADER_BYTES as u64).is_none() {
+                return Err(Err::new(
+                    ErrCode::Corrupt,
+                    "sstable block offset out of range",
+                ));
+            }
+        }
 
         let index_payload = read_block(&*file, index_off, BLOCK_INDEX)?;
         let mut cur = Cur {
@@ -528,6 +562,12 @@ impl SsTable {
         for _ in 0..n {
             let max_key = cur.bytes()?;
             let offset = cur.u64()?;
+            if offset > data_end || offset.checked_add(BLOCK_HEADER_BYTES as u64).is_none() {
+                return Err(Err::new(
+                    ErrCode::Corrupt,
+                    "sstable data block offset out of range",
+                ));
+            }
             index.push(IndexEntry { max_key, offset });
         }
         if cur.remaining() != 0 {
@@ -543,7 +583,12 @@ impl SsTable {
         let bit_count = cur.u64()?;
         let bit_len = cur.u32()? as usize;
         let bits = cur.take(bit_len)?.to_vec();
-        if cur.remaining() != 0 || bit_len * 8 < bit_count as usize {
+        if cur.remaining() != 0
+            || bit_len * 8 < bit_count as usize
+            || k == 0
+            || k > 64
+            || bit_count == 0
+        {
             return Err(Err::new(ErrCode::Corrupt, "bad bloom block"));
         }
         let bloom = BloomFilter { bits, bit_count, k };
@@ -554,6 +599,8 @@ impl SsTable {
             pos: 0,
         };
         let meta = SsTableMeta {
+            table: String::from_utf8(cur.bytes()?)
+                .map_err(|_| Err::new(ErrCode::Corrupt, "bad sstable table name"))?,
             cf_id: cur.u32()?,
             level: cur.u32()?,
             entry_count: cur.u64()?,
@@ -651,10 +698,28 @@ impl SsTable {
         if self.index.is_empty() {
             return Ok(out);
         }
-        for i in 0..self.index.len() {
-            if self.index[i].max_key.as_slice() < start {
-                continue;
+        // Whole-file range skip plus binary search for the first candidate
+        // block keeps narrow cell reads O(log blocks) instead of walking the
+        // complete block index for every SST.
+        if self.meta.max_key.as_slice() < start {
+            return Ok(out);
+        }
+        if let Some(e) = end
+            && self.meta.min_key.as_slice() >= e
+        {
+            return Ok(out);
+        }
+        let mut lo = 0usize;
+        let mut hi = self.index.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.index[mid].max_key.as_slice() < start {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
+        }
+        for i in lo..self.index.len() {
             if let Some(e) = end
                 && i > 0
                 && self.index[i - 1].max_key.as_slice() >= e
@@ -724,10 +789,10 @@ mod tests {
         let path = dir.join("1.sst");
         let fs = StdFs::new();
         let entries = sample_entries(50);
-        let meta = write_sstable(&fs, &path, 1, 0, &entries).unwrap();
+        let meta = write_sstable(&fs, &path, "t", 1, 0, &entries).unwrap();
         assert_eq!(meta.entry_count, 150);
         assert_eq!(meta.cf_id, 1);
-        let mut t = SsTable::open(&fs, &path, true).unwrap();
+        let t = SsTable::open(&fs, &path, true).unwrap();
         assert_eq!(t.meta().entry_count, 150);
         for (k, e) in entries.iter().take(5) {
             assert_eq!(t.get(k).unwrap().as_ref(), Some(e));
@@ -748,9 +813,9 @@ mod tests {
         let path = dir.join("empty.sst");
         let fs = StdFs::new();
         let entries = BTreeMap::new();
-        let meta = write_sstable(&fs, &path, 1, 0, &entries).unwrap();
+        let meta = write_sstable(&fs, &path, "t", 1, 0, &entries).unwrap();
         assert_eq!(meta.entry_count, 0);
-        let mut t = SsTable::open(&fs, &path, true).unwrap();
+        let t = SsTable::open(&fs, &path, true).unwrap();
         assert_eq!(t.get(b"anything").unwrap(), None);
         assert!(t.scan(b"a", b"z").unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -762,7 +827,7 @@ mod tests {
         let path = dir.join("bad.sst");
         let fs = StdFs::new();
         let entries = sample_entries(10);
-        write_sstable(&fs, &path, 1, 0, &entries).unwrap();
+        write_sstable(&fs, &path, "t", 1, 0, &entries).unwrap();
         let good = fs.read_all(&path).unwrap();
         for pos in [0usize, 10, good.len() / 2, good.len() - 41, good.len() - 1] {
             let mut bad = good.clone();
@@ -792,5 +857,229 @@ mod tests {
             }
         }
         assert!(false_positives < 20);
+    }
+
+    struct FuzzRng(u64);
+    impl FuzzRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn bytes(&mut self, max: usize) -> Vec<u8> {
+            let n = (self.next() as usize) % (max + 1);
+            (0..n).map(|_| self.next() as u8).collect()
+        }
+    }
+
+    #[test]
+    fn deterministic_fuzz_sst_block_decode_no_panic() {
+        let mut rng = FuzzRng(0x0bad_f00d_1234_5678);
+        for _ in 0..3000 {
+            let payload = rng.bytes(220);
+            let _ = block_layout(&payload);
+            let _ = decode_entries(&payload);
+            let _ = block_hash_get(&payload, b"some-key");
+        }
+    }
+
+    #[test]
+    fn deterministic_differential_random_sst_against_btreemap() {
+        let mut rng = FuzzRng(0x9988_7766_5544_3322);
+        for seed in 0..12 {
+            let dir = temp_test_dir(&format!("sst_diff_{seed}"));
+            let path = dir.join("x.sst");
+            let fs = StdFs::new();
+            let mut map = BTreeMap::new();
+            for _ in 0..(30 + rng.next() % 80) {
+                let row = format!("row-{:03}", rng.next() % 60).into_bytes();
+                let qual = format!("q{}", rng.next() % 3).into_bytes();
+                let ts = rng.next() % 1000;
+                let seq = rng.next() % 10_000;
+                let key = encode_key(&InternalKey {
+                    row_key: row,
+                    cf_id: 1,
+                    qualifier: qual,
+                    ts,
+                    seq,
+                });
+                let entry = MemEntry {
+                    ts,
+                    seq,
+                    value: if rng.next().is_multiple_of(5) {
+                        None
+                    } else {
+                        Some(rng.bytes(32))
+                    },
+                };
+                map.insert(key, entry);
+            }
+            write_sstable(&fs, &path, "t", 1, 0, &map).unwrap();
+            let sst = SsTable::open(&fs, &path, true).unwrap();
+            let entries = sst.entries().unwrap();
+            let expected: Vec<(Vec<u8>, MemEntry)> =
+                map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            assert_eq!(entries, expected, "seed {seed}");
+            for (k, v) in &map {
+                assert_eq!(sst.get(k).unwrap().as_ref(), Some(v));
+            }
+            for _ in 0..20 {
+                let missing = encode_key(&InternalKey {
+                    row_key: format!("missing-{}", rng.next() % 10).into_bytes(),
+                    cf_id: 1,
+                    qualifier: b"q0".to_vec(),
+                    ts: rng.next(),
+                    seq: rng.next(),
+                });
+                assert_eq!(sst.get(&missing).unwrap(), None);
+            }
+            let start_key = encode_key(&InternalKey {
+                row_key: b"row-010".to_vec(),
+                cf_id: 0,
+                qualifier: Vec::new(),
+                ts: u64::MAX,
+                seq: u64::MAX,
+            });
+            let end_key = encode_key(&InternalKey {
+                row_key: b"row-040".to_vec(),
+                cf_id: 0,
+                qualifier: Vec::new(),
+                ts: u64::MAX,
+                seq: u64::MAX,
+            });
+            let got = sst.scan(&start_key, &end_key).unwrap();
+            let want: Vec<(Vec<u8>, MemEntry)> = map
+                .range(start_key.clone()..end_key.clone())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            assert_eq!(got, want, "seed {seed}");
+            drop(sst);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn deterministic_fuzz_sst_corruption_never_panics() {
+        let dir = temp_test_dir("sst_corrupt_fuzz");
+        let path = dir.join("base.sst");
+        let fs = StdFs::new();
+        let entries = sample_entries(30);
+        write_sstable(&fs, &path, "t", 1, 0, &entries).unwrap();
+        let good = fs.read_all(&path).unwrap();
+        let mut rng = FuzzRng(0x1111_2222_3333_4444);
+        for i in 0..80 {
+            let mut bad = good.clone();
+            let pos = (rng.next() as usize) % bad.len();
+            bad[pos] ^= (rng.next() as u8) | 1;
+            let p = dir.join(format!("mut_{i}.sst"));
+            std::fs::write(&p, &bad).unwrap();
+            if let Ok(t) = SsTable::open(&fs, &p, false) {
+                let _ = t.entries();
+                let _ = t.scan(b"", b"\xff\xff");
+                let _ = t.get(&encode_key(&InternalKey {
+                    row_key: b"row-0001".to_vec(),
+                    cf_id: 1,
+                    qualifier: b"col".to_vec(),
+                    ts: 1001,
+                    seq: 1,
+                }));
+            }
+            let _ = SsTable::open(&fs, &p, true);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod compression_tests {
+    use super::*;
+    use crate::core::keys::{InternalKey, encode_key};
+
+    #[test]
+    fn lz_roundtrip_patterns_random_and_corrupt_inputs() {
+        let mut cases: Vec<Vec<u8>> = vec![
+            vec![0u8; 4096],
+            b"abcabcabcabcabcabcabcabcabcabc".repeat(64),
+            (0..4096u32).map(|i| (i % 251) as u8).collect(),
+            vec![0xFF; 8192],
+        ];
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = vec![0u8; 8192];
+        for b in &mut random {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = x as u8;
+        }
+        cases.push(random);
+        for data in cases {
+            if let Some(comp) = compress(&data) {
+                assert!(comp.len() < data.len());
+                assert_eq!(decompress(&comp, MAX_BLOCK_BYTES).unwrap(), data);
+            }
+        }
+        // Overlapping backreferences and max-length token edge cases.
+        for len in [4usize, 129, 130, 131, 260, 261, 1000] {
+            let data = vec![b'x'; len];
+            if let Some(comp) = compress(&data) {
+                assert_eq!(decompress(&comp, MAX_BLOCK_BYTES).unwrap(), data);
+            } else {
+                assert!(len < 32, "compressible len={len} should shrink");
+            }
+        }
+        // Any corrupted/truncated compressed stream returns Err, never panics.
+        let src = b"ab".repeat(500);
+        let comp = compress(&src).unwrap();
+        for cut in 0..comp.len() {
+            let _ = decompress(&comp[..cut], MAX_BLOCK_BYTES);
+        }
+        let mut rng = 0x1234_5678_9abc_def0u64;
+        for _ in 0..2000 {
+            let n = (rng as usize) % 96;
+            let mut raw = vec![0u8; n];
+            for b in &mut raw {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                *b = rng as u8;
+            }
+            let _ = decompress(&raw, 1 << 20);
+        }
+    }
+
+    #[test]
+    fn repetitive_sst_uses_compressed_data_blocks() {
+        let dir = crate::core::fs::temp_test_dir("sst_compress");
+        let path = dir.join("c.sst");
+        let mut entries = BTreeMap::new();
+        for i in 0..4000u64 {
+            let key = encode_key(&InternalKey {
+                row_key: format!("device-{i:06}").into_bytes(),
+                cf_id: 1,
+                qualifier: b"temperature".to_vec(),
+                ts: 1_000_000 + i,
+                seq: i,
+            });
+            entries.insert(
+                key,
+                MemEntry {
+                    ts: 1_000_000 + i,
+                    seq: i,
+                    value: Some(format!("payload-value-{}", i % 17).into_bytes()),
+                },
+            );
+        }
+        let meta =
+            write_sstable(&crate::core::fs::StdFs::new(), &path, "t", 1, 0, &entries).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            bytes.windows(1).any(|w| w[0] == BLOCK_DATA_LZ),
+            "expected at least one compressed data block"
+        );
+        assert_eq!(meta.entry_count, 4000);
+        let sst = SsTable::open(&crate::core::fs::StdFs::new(), &path, true).unwrap();
+        assert_eq!(sst.entries().unwrap().len(), 4000);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

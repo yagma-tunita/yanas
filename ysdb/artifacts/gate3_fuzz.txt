@@ -1,0 +1,33 @@
+﻿    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
+     Running unittests src\lib.rs (target\debug\build\ysdb/37d58ec7bd5ff530\out\ysdb-37d58ec7bd5ff530.exe)
+
+running 7 tests
+test sql::tests::deterministic_fuzz_sql_parser_and_executor_never_panic ... ok
+test core::sstable::tests::deterministic_fuzz_sst_block_decode_no_panic ... ok
+test core::keys::tests::deterministic_fuzz_key_codec_roundtrip_and_order ... ok
+test core::db::tests::deterministic_fuzz_index_maintenance_differential ... ok
+test core::db::tests::deterministic_fuzz_ttl_snapshot_compaction_visibility ... ok
+test core::sstable::tests::deterministic_fuzz_sst_corruption_never_panics ... ok
+test core::log::tests::deterministic_fuzz_log_roundtrip_and_decode_no_panic ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 73 filtered out; finished in 5.02s
+
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+     Running unittests src\lib.rs (target\debug\build\ysdb/37d58ec7bd5ff530\out\ysdb-37d58ec7bd5ff530.exe)
+
+running 1 test
+test core::sstable::tests::deterministic_differential_random_sst_against_btreemap ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 79 filtered out; finished in 0.25s
+
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+     Running unittests src\lib.rs (target\debug\build\ysdb/37d58ec7bd5ff530\out\ysdb-37d58ec7bd5ff530.exe)
+
+running 1 test
+test core::db::tests::randomized_kv_differential_against_reference ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 79 filtered out; finished in 0.42s
+
+

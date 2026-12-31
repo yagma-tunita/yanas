@@ -1,4 +1,4 @@
-﻿use crate::core::error::{Err, ErrCode};
+use crate::core::error::{Err, ErrCode};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,35 @@ pub struct ColumnDef {
     pub family: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyEncoding {
+    /// Historical v1/v2 encoding: raw big-endian bytes for INT keys.
+    #[default]
+    LegacyBigEndian,
+    /// Order-preserving signed INT encoding (sign bit flipped).
+    SignedOrder,
+}
+
+impl KeyEncoding {
+    fn code(self) -> u8 {
+        match self {
+            KeyEncoding::LegacyBigEndian => 0,
+            KeyEncoding::SignedOrder => 1,
+        }
+    }
+
+    fn from_code(code: u8) -> Result<Self, Err> {
+        match code {
+            0 => Ok(KeyEncoding::LegacyBigEndian),
+            1 => Ok(KeyEncoding::SignedOrder),
+            other => Err(Err::new(
+                ErrCode::Corrupt,
+                format!("unknown primary-key encoding {other}"),
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableSchema {
     pub name: String,
@@ -48,6 +77,8 @@ pub struct TableSchema {
     pub families: BTreeMap<String, u32>,
     pub ttl: Option<u64>,
     pub versions: u32,
+    pub indexes: BTreeMap<String, String>,
+    pub key_encoding: KeyEncoding,
 }
 
 impl TableSchema {
@@ -61,6 +92,8 @@ impl TableSchema {
             families,
             ttl: None,
             versions: 3,
+            indexes: BTreeMap::new(),
+            key_encoding: KeyEncoding::LegacyBigEndian,
         }
     }
 
@@ -85,7 +118,7 @@ impl TableSchema {
 
     pub fn encode(&self) -> Result<Vec<u8>, Err> {
         let mut out = Vec::new();
-        out.push(1);
+        out.push(3);
         put_str(&mut out, &self.name)?;
         match &self.primary_key {
             Some(pk) => {
@@ -113,6 +146,12 @@ impl TableSchema {
             None => out.push(0),
         }
         put_u32(&mut out, self.versions);
+        put_u32(&mut out, self.indexes.len() as u32);
+        for (name, col) in &self.indexes {
+            put_str(&mut out, name)?;
+            put_str(&mut out, col)?;
+        }
+        out.push(self.key_encoding.code());
         Ok(out)
     }
 
@@ -122,7 +161,7 @@ impl TableSchema {
             pos: 0,
         };
         let version = cur.u8()?;
-        if version != 1 {
+        if version != 1 && version != 2 && version != 3 {
             return Err(Err::new(
                 ErrCode::Corrupt,
                 format!("unsupported table schema version {version}"),
@@ -164,6 +203,23 @@ impl TableSchema {
             None
         };
         let versions = cur.u32()?;
+        let mut indexes = BTreeMap::new();
+        if version >= 2 {
+            let n = cur.u32()? as usize;
+            if n > 100_000 {
+                return Err(Err::new(ErrCode::Corrupt, "too many indexes"));
+            }
+            for _ in 0..n {
+                let k = cur.string()?;
+                let v = cur.string()?;
+                indexes.insert(k, v);
+            }
+        }
+        let key_encoding = if version >= 3 {
+            KeyEncoding::from_code(cur.u8()?)?
+        } else {
+            KeyEncoding::LegacyBigEndian
+        };
         if cur.remaining() != 0 {
             return Err(Err::new(ErrCode::Corrupt, "trailing bytes in schema"));
         }
@@ -174,6 +230,8 @@ impl TableSchema {
             families,
             ttl,
             versions,
+            indexes,
+            key_encoding,
         })
     }
 }

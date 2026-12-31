@@ -1,4 +1,4 @@
-﻿use super::parser::Parser;
+use super::parser::Parser;
 use super::*;
 use super::{semantic, syntax};
 
@@ -50,11 +50,38 @@ fn bytes_to_value(col: &ColumnDef, b: &[u8]) -> Result<SqlValue, Err> {
     }
 }
 
-fn pk_row_key(col: &ColumnDef, v: &SqlValue) -> Result<Vec<u8>, Err> {
+/// Order-preserving encoding for signed INT primary keys: flip the sign bit so
+/// negative values sort before positive values in unsigned big-endian order.
+fn int_pk_bytes(x: i64) -> Vec<u8> {
+    ((x as u64) ^ (1u64 << 63)).to_be_bytes().to_vec()
+}
+
+fn pk_row_key(col: &ColumnDef, v: &SqlValue, enc: KeyEncoding) -> Result<Vec<u8>, Err> {
     match (col.col_type, v) {
-        (ColumnType::Int, SqlValue::Int(x)) => Ok(x.to_be_bytes().to_vec()),
+        (ColumnType::Int, SqlValue::Int(x)) => Ok(match enc {
+            KeyEncoding::SignedOrder => int_pk_bytes(*x),
+            KeyEncoding::LegacyBigEndian => x.to_be_bytes().to_vec(),
+        }),
         (ColumnType::Text, SqlValue::Text(s)) => Ok(s.as_bytes().to_vec()),
         _ => Err(Err::new(ErrCode::TypeMismatch, "bad primary key value")),
+    }
+}
+
+fn decode_pk_value(col: &ColumnDef, bytes: &[u8], enc: KeyEncoding) -> Option<SqlValue> {
+    match col.col_type {
+        ColumnType::Int => {
+            if bytes.len() != 8 {
+                return None;
+            }
+            let raw: [u8; 8] = bytes.try_into().ok()?;
+            let v = match enc {
+                KeyEncoding::SignedOrder => (u64::from_be_bytes(raw) ^ (1u64 << 63)) as i64,
+                KeyEncoding::LegacyBigEndian => i64::from_be_bytes(raw),
+            };
+            Some(SqlValue::Int(v))
+        }
+        ColumnType::Text => String::from_utf8(bytes.to_vec()).ok().map(SqlValue::Text),
+        _ => None,
     }
 }
 
@@ -103,7 +130,7 @@ fn pk_bounds(schema: &TableSchema, filter: &Filter) -> Result<(Vec<u8>, Option<V
             continue;
         }
         let v = lit_to_value(pkc, &p.value)?;
-        let rk = pk_row_key(pkc, &v)?;
+        let rk = pk_row_key(pkc, &v, schema.key_encoding)?;
         let (rstart, rend) = crate::core::keys::row_range(&rk);
         match p.op {
             CmpOp::Eq => {
@@ -127,8 +154,34 @@ fn collect_rows(
     known_seq: Option<u64>,
     filter: &Filter,
 ) -> Result<Vec<RowRec>, Err> {
-    let (start, end) = pk_bounds(schema, filter)?;
-    let cells = db.scan_bounded(&schema.name, &start, end.as_deref(), None, as_of, known_seq)?;
+    let mut indexed_rows: Option<(String, Vec<u8>)> = None;
+    // The in-memory secondary index tracks current values only, so it must
+    // not be used to resolve AS OF / AS KNOWN historical queries.
+    if filter.len() == 1 && as_of.is_none() && known_seq.is_none() {
+        for p in &filter[0] {
+            if !matches!(p.op, CmpOp::Eq) {
+                continue;
+            }
+            if let Some((iname, _)) = schema.indexes.iter().find(|(_, c)| *c == &p.column) {
+                let cdef = col_lookup(schema, &p.column)?;
+                let val = lit_to_value(cdef, &p.value)?;
+                let bytes = value_to_bytes(cdef, &val)?;
+                indexed_rows = Some((iname.clone(), bytes));
+                break;
+            }
+        }
+    }
+    let cells = if let Some((iname, bytes)) = indexed_rows {
+        let mut out = Vec::new();
+        for rk in db.lookup_index(&schema.name, &iname, &bytes) {
+            let (s, e) = crate::core::keys::row_range(&rk);
+            out.extend(db.scan_bounded(&schema.name, &s, Some(&e), None, as_of, known_seq)?);
+        }
+        out
+    } else {
+        let (start, end) = pk_bounds(schema, filter)?;
+        db.scan_bounded(&schema.name, &start, end.as_deref(), None, as_of, known_seq)?
+    };
     let mut by_row: BTreeMap<Vec<u8>, BTreeMap<String, SqlValue>> = BTreeMap::new();
     for c in cells {
         let qname = String::from_utf8_lossy(&c.qualifier).into_owned();
@@ -141,23 +194,10 @@ fn collect_rows(
     let pkc = pk_col(schema)?;
     let mut out = Vec::with_capacity(by_row.len());
     for (row_key, mut values) in by_row {
-        if !values.contains_key(&pkc.name) {
-            let pk_val = match pkc.col_type {
-                ColumnType::Int => {
-                    if row_key.len() == 8 {
-                        Some(SqlValue::Int(i64::from_be_bytes(
-                            row_key.clone().try_into().unwrap(),
-                        )))
-                    } else {
-                        None
-                    }
-                }
-                ColumnType::Text => String::from_utf8(row_key.clone()).ok().map(SqlValue::Text),
-                _ => None,
-            };
-            if let Some(v) = pk_val {
-                values.insert(pkc.name.clone(), v);
-            }
+        if !values.contains_key(&pkc.name)
+            && let Some(v) = decode_pk_value(pkc, &row_key, schema.key_encoding)
+        {
+            values.insert(pkc.name.clone(), v);
         }
         out.push(RowRec { row_key, values });
     }
@@ -167,23 +207,29 @@ fn collect_rows(
 fn like_match(text: &str, pattern: &str) -> bool {
     let t: Vec<char> = text.chars().collect();
     let p: Vec<char> = pattern.chars().collect();
-    let mut dp = vec![vec![false; p.len() + 1]; t.len() + 1];
-    dp[0][0] = true;
-    for j in 1..=p.len() {
-        if p[j - 1] == '%' {
-            dp[0][j] = dp[0][j - 1];
+    let (mut ti, mut pi) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut resume_t = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '_' || p[pi] == t[ti]) {
+            ti += 1;
+            pi += 1;
+        } else if pi < p.len() && p[pi] == '%' {
+            star = Some(pi);
+            resume_t = ti;
+            pi += 1;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            resume_t += 1;
+            ti = resume_t;
+        } else {
+            return false;
         }
     }
-    for i in 1..=t.len() {
-        for j in 1..=p.len() {
-            dp[i][j] = match p[j - 1] {
-                '%' => dp[i][j - 1] || dp[i - 1][j],
-                '_' => dp[i - 1][j - 1],
-                c => dp[i - 1][j - 1] && t[i - 1] == c,
-            };
-        }
+    while pi < p.len() && p[pi] == '%' {
+        pi += 1;
     }
-    dp[t.len()][p.len()]
+    pi == p.len()
 }
 
 fn eval_compare(a: &SqlValue, op: &CmpOp, b: &SqlValue) -> Result<bool, Err> {
@@ -274,7 +320,11 @@ fn exec_insert(
         columns.to_vec()
     };
     let mut col_defs = Vec::new();
+    let mut seen_cols = BTreeMap::new();
     for c in &col_names {
+        if seen_cols.insert(c.clone(), ()).is_some() {
+            return Err(semantic(format!("duplicate column '{c}' in INSERT")));
+        }
         let def = col_lookup(&schema, c)?;
         col_defs.push(def.clone());
     }
@@ -285,12 +335,19 @@ fn exec_insert(
     let ts = db.now_micros();
     let mut ops = Vec::new();
     for vals in rows {
+        if vals.len() != col_defs.len() {
+            return Err(semantic(format!(
+                "VALUES count {} does not match column count {}",
+                vals.len(),
+                col_defs.len()
+            )));
+        }
         let typed: Vec<SqlValue> = col_defs
             .iter()
             .zip(vals.iter())
             .map(|(c, l)| lit_to_value(c, l))
             .collect::<Result<_, _>>()?;
-        let row_key = pk_row_key(pkc, &typed[pk_idx])?;
+        let row_key = pk_row_key(pkc, &typed[pk_idx], schema.key_encoding)?;
         for (c, v) in col_defs.iter().zip(typed.iter()) {
             let bytes = value_to_bytes(c, v)?;
             ops.push(WriteOp::Put {
@@ -382,16 +439,39 @@ fn agg_value(
     }
 }
 
+fn coerce_literal(lhs: &SqlValue, lit: &Literal) -> Result<SqlValue, Err> {
+    match (lhs, lit) {
+        (SqlValue::Int(_), Literal::Int(v)) => Ok(SqlValue::Int(*v)),
+        (SqlValue::Float(_), Literal::Float(v)) => Ok(SqlValue::Float(*v)),
+        (SqlValue::Float(_), Literal::Int(v)) => Ok(SqlValue::Float(*v as f64)),
+        (SqlValue::Text(_), Literal::Text(v)) => Ok(SqlValue::Text(v.clone())),
+        (SqlValue::Blob(_), Literal::Blob(v)) => Ok(SqlValue::Blob(v.clone())),
+        _ => Err(Err::new(
+            ErrCode::TypeMismatch,
+            "HAVING literal type mismatch",
+        )),
+    }
+}
+
 fn exec_group_select(
     schema: &TableSchema,
     stmt: &SelectStmt,
     filtered: &[RowRec],
 ) -> Result<ExecResult, Err> {
-    if !stmt.order.is_empty() {
-        return Err(semantic("ORDER BY is not supported with GROUP BY"));
+    if !stmt.having.is_empty() && stmt.group_by.is_empty() {
+        return Err(semantic("HAVING requires GROUP BY"));
     }
     for g in &stmt.group_by {
         col_lookup(schema, g)?;
+    }
+    for cond in &stmt.having {
+        if !matches!(cond.agg, AggFn::Count) {
+            let arg = cond
+                .arg
+                .as_deref()
+                .ok_or_else(|| semantic("aggregate requires a column"))?;
+            col_lookup(schema, arg)?;
+        }
     }
     let mut groups: Vec<(Vec<SqlValue>, Vec<&RowRec>)> = Vec::new();
     for r in filtered {
@@ -420,6 +500,31 @@ fn exec_group_select(
         }
         Ordering::Equal
     });
+    if !stmt.order.is_empty() {
+        let mut order_positions = Vec::new();
+        for o in &stmt.order {
+            let pos = stmt
+                .group_by
+                .iter()
+                .position(|g| g == &o.column)
+                .ok_or_else(|| {
+                    semantic(format!("ORDER BY '{}' must be a GROUP BY column", o.column))
+                })?;
+            order_positions.push((pos, o.desc));
+        }
+        groups.sort_by(|a, b| {
+            for (pos, desc) in &order_positions {
+                let mut ord = value_order(Some(&a.0[*pos]), Some(&b.0[*pos]));
+                if *desc {
+                    ord = ord.reverse();
+                }
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            Ordering::Equal
+        });
+    }
     let mut columns = Vec::new();
     for item in &stmt.items {
         match item {
@@ -445,6 +550,18 @@ fn exec_group_select(
         {
             break;
         }
+        let mut keep = true;
+        for cond in &stmt.having {
+            let (_, lhs) = agg_value(&cond.agg, &cond.arg, rows, schema)?;
+            let rhs = coerce_literal(&lhs, &cond.value)?;
+            if !eval_compare(&lhs, &cond.op, &rhs)? {
+                keep = false;
+                break;
+            }
+        }
+        if !keep {
+            continue;
+        }
         let mut row = Vec::new();
         for item in &stmt.items {
             match item {
@@ -467,7 +584,246 @@ fn exec_group_select(
     }))
 }
 
+fn join_col_def<'a>(
+    left: &'a TableSchema,
+    right: &'a TableSchema,
+    col: &str,
+) -> Result<(&'a ColumnDef, &'a str, String), Err> {
+    if let Some((q, c)) = col.split_once('.') {
+        if q == left.name {
+            return Ok((
+                col_lookup(left, c)?,
+                left.name.as_str(),
+                format!("{}.{}", left.name, c),
+            ));
+        }
+        if q == right.name {
+            return Ok((
+                col_lookup(right, c)?,
+                right.name.as_str(),
+                format!("{}.{}", right.name, c),
+            ));
+        }
+        return Err(semantic(format!(
+            "unknown table qualifier '{q}' in '{col}'"
+        )));
+    }
+    let l = left.columns.iter().find(|c| c.name == col);
+    let r = right.columns.iter().find(|c| c.name == col);
+    match (l, r) {
+        (Some(_), Some(_)) => Err(semantic(format!(
+            "ambiguous column '{col}'; qualify it with a table name"
+        ))),
+        (Some(d), None) => Ok((d, left.name.as_str(), col.to_string())),
+        (None, Some(d)) => Ok((d, right.name.as_str(), col.to_string())),
+        (None, None) => Err(semantic(format!("unknown column '{col}'"))),
+    }
+}
+
+fn join_row_values(
+    left: &TableSchema,
+    lrow: &RowRec,
+    right: &TableSchema,
+    rrow: Option<&RowRec>,
+) -> BTreeMap<String, SqlValue> {
+    let mut vals = BTreeMap::new();
+    for c in &left.columns {
+        let v = lrow.values.get(&c.name).cloned().unwrap_or(SqlValue::Null);
+        vals.insert(format!("{}.{}", left.name, c.name), v.clone());
+        if !right.columns.iter().any(|r| r.name == c.name) {
+            vals.insert(c.name.clone(), v);
+        }
+    }
+    for c in &right.columns {
+        let v = rrow
+            .and_then(|r| r.values.get(&c.name).cloned())
+            .unwrap_or(SqlValue::Null);
+        vals.insert(format!("{}.{}", right.name, c.name), v.clone());
+        if !left.columns.iter().any(|l| l.name == c.name) {
+            vals.insert(c.name.clone(), v);
+        }
+    }
+    vals
+}
+
+fn matches_join_filter(
+    row: &RowRec,
+    filter: &Filter,
+    left: &TableSchema,
+    right: &TableSchema,
+) -> Result<bool, Err> {
+    if filter.is_empty() {
+        return Ok(true);
+    }
+    for group in filter {
+        let mut group_ok = true;
+        for p in group {
+            let (cdef, _, key) = join_col_def(left, right, &p.column)?;
+            let rhs = lit_to_value(cdef, &p.value)?;
+            let lhs = row.values.get(&key).cloned().unwrap_or(SqlValue::Null);
+            if !eval_compare(&lhs, &p.op, &rhs)? {
+                group_ok = false;
+                break;
+            }
+        }
+        if group_ok {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn exec_join_select(
+    db: &mut Database,
+    stmt: &SelectStmt,
+    join: &JoinSpec,
+    known_seq: Option<u64>,
+) -> Result<ExecResult, Err> {
+    if !stmt.group_by.is_empty() || !stmt.having.is_empty() {
+        return Err(semantic("GROUP BY/HAVING are not supported with JOIN"));
+    }
+    for item in &stmt.items {
+        if matches!(item, SelectItem::Aggregate(_, _) | SelectItem::History(_)) {
+            return Err(semantic(
+                "aggregates and HISTORY are not supported with JOIN",
+            ));
+        }
+    }
+    if stmt.table == join.table {
+        return Err(semantic("self JOIN is not supported"));
+    }
+    let left = db
+        .catalog()
+        .get(&stmt.table)
+        .ok_or_else(|| semantic(format!("unknown table '{}'", stmt.table)))?
+        .clone();
+    let right = db
+        .catalog()
+        .get(&join.table)
+        .ok_or_else(|| semantic(format!("unknown table '{}'", join.table)))?
+        .clone();
+    let (_, left_table, left_key) = join_col_def(&left, &right, &join.left)?;
+    let (_, right_table, right_key) = join_col_def(&left, &right, &join.right)?;
+    if left_table == right_table {
+        return Err(semantic(
+            "JOIN ON must compare a column from each of the two tables",
+        ));
+    }
+    for group in &stmt.filter {
+        for p in group {
+            join_col_def(&left, &right, &p.column)?;
+        }
+    }
+    let mut order_keys = Vec::new();
+    for o in &stmt.order {
+        let (_, _, key) = join_col_def(&left, &right, &o.column)?;
+        order_keys.push((key, o.desc));
+    }
+    let empty: Filter = Vec::new();
+    let lrows = collect_rows(db, &left, stmt.as_of, known_seq, &empty)?;
+    let rrows = collect_rows(db, &right, stmt.as_of, known_seq, &empty)?;
+    let left_col = left_key.rsplit('.').next().unwrap_or(&left_key);
+    let right_col = right_key.rsplit('.').next().unwrap_or(&right_key);
+    let mut joined = Vec::new();
+    for lr in &lrows {
+        let mut matched = false;
+        for rr in &rrows {
+            let lv = lr.values.get(left_col).cloned().unwrap_or(SqlValue::Null);
+            let rv = rr.values.get(right_col).cloned().unwrap_or(SqlValue::Null);
+            if !eval_compare(&lv, &CmpOp::Eq, &rv)? {
+                continue;
+            }
+            matched = true;
+            let values = join_row_values(&left, lr, &right, Some(rr));
+            let mut row_key = lr.row_key.clone();
+            row_key.push(0);
+            row_key.extend_from_slice(&rr.row_key);
+            let row = RowRec { row_key, values };
+            if matches_join_filter(&row, &stmt.filter, &left, &right)? {
+                joined.push(row);
+            }
+        }
+        if !matched && join.kind == JoinKind::Left {
+            let values = join_row_values(&left, lr, &right, None);
+            let mut row_key = lr.row_key.clone();
+            row_key.push(0);
+            let row = RowRec { row_key, values };
+            if matches_join_filter(&row, &stmt.filter, &left, &right)? {
+                joined.push(row);
+            }
+        }
+    }
+    let mut columns = Vec::new();
+    let mut projections: Vec<(String, String)> = Vec::new();
+    for item in &stmt.items {
+        match item {
+            SelectItem::Star => {
+                for c in &left.columns {
+                    let label = format!("{}.{}", left.name, c.name);
+                    columns.push(label.clone());
+                    projections.push((label.clone(), label));
+                }
+                for c in &right.columns {
+                    let label = format!("{}.{}", right.name, c.name);
+                    columns.push(label.clone());
+                    projections.push((label.clone(), label));
+                }
+            }
+            SelectItem::Column(c) => {
+                let (_, _, key) = join_col_def(&left, &right, c)?;
+                columns.push(c.clone());
+                projections.push((c.clone(), key));
+            }
+            _ => unreachable!(),
+        }
+    }
+    joined.sort_by(|a, b| {
+        for (key, desc) in &order_keys {
+            let av = a.values.get(key);
+            let bv = b.values.get(key);
+            let mut ord = value_order(av, bv);
+            if *desc {
+                ord = ord.reverse();
+            }
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        }
+        a.row_key.cmp(&b.row_key)
+    });
+    if let Some(limit) = stmt.limit {
+        joined.truncate(limit as usize);
+    }
+    let mut out_rows = Vec::new();
+    for r in joined {
+        let mut row = Vec::new();
+        for (_, key) in &projections {
+            row.push(r.values.get(key).cloned().unwrap_or(SqlValue::Null));
+        }
+        out_rows.push(row);
+    }
+    Ok(ExecResult::Rows(QueryResult {
+        columns,
+        rows: out_rows,
+    }))
+}
+
 fn exec_select(db: &mut Database, stmt: &SelectStmt) -> Result<ExecResult, Err> {
+    let mut known_seq = stmt.known_seq;
+    if let Some(snap) = &stmt.snapshot {
+        let seq = db
+            .snapshot_seq(snap)
+            .ok_or_else(|| semantic(format!("unknown snapshot '{snap}'")))?;
+        if known_seq.is_some() {
+            return Err(semantic(
+                "AS OF SNAPSHOT cannot be combined with AS KNOWN SEQ",
+            ));
+        }
+        known_seq = Some(seq);
+    }
+    if let Some(join) = &stmt.join {
+        return exec_join_select(db, stmt, join, known_seq);
+    }
     let schema = db
         .catalog()
         .get(&stmt.table)
@@ -480,18 +836,6 @@ fn exec_select(db: &mut Database, stmt: &SelectStmt) -> Result<ExecResult, Err> 
     }
     for o in &stmt.order {
         col_lookup(&schema, &o.column)?;
-    }
-    let mut known_seq = stmt.known_seq;
-    if let Some(snap) = &stmt.snapshot {
-        let seq = db
-            .snapshot_seq(snap)
-            .ok_or_else(|| semantic(format!("unknown snapshot '{snap}'")))?;
-        if known_seq.is_some() {
-            return Err(semantic(
-                "AS OF SNAPSHOT cannot be combined with AS KNOWN SEQ",
-            ));
-        }
-        known_seq = Some(seq);
     }
     let rows = collect_rows(db, &schema, stmt.as_of, known_seq, &stmt.filter)?;
     let mut filtered = Vec::new();
@@ -524,13 +868,13 @@ fn exec_select(db: &mut Database, stmt: &SelectStmt) -> Result<ExecResult, Err> 
             .find(|p| p.column == pkc.name && matches!(p.op, CmpOp::Eq))
             .ok_or_else(|| semantic("HISTORY requires WHERE <primary key> = <literal>"))?;
         let pk_val = lit_to_value(pkc, &pk_filter.value)?;
-        let row_key = pk_row_key(pkc, &pk_val)?;
+        let row_key = pk_row_key(pkc, &pk_val, schema.key_encoding)?;
         let versions = db.history(
             &stmt.table,
             &row_key,
             &cdef.family,
             cdef.name.as_bytes(),
-            stmt.known_seq,
+            known_seq,
         )?;
         let mut rows = Vec::new();
         for v in versions {
@@ -732,9 +1076,13 @@ fn exec_update(
         .clone();
     let pkc = pk_col(&schema)?;
     let mut assignments = Vec::new();
+    let mut updated_cols = BTreeMap::new();
     for (name, lit) in set {
         if name == &pkc.name {
             return Err(semantic("cannot update primary key column"));
+        }
+        if updated_cols.insert(name.clone(), ()).is_some() {
+            return Err(semantic(format!("duplicate assignment to column '{name}'")));
         }
         let cdef = col_lookup(&schema, name)?.clone();
         let val = lit_to_value(&cdef, lit)?;
@@ -821,6 +1169,9 @@ pub fn execute(db: &mut Database, sql: &str) -> Result<ExecResult, Err> {
             schema,
             if_not_exists,
         } => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
             if if_not_exists && db.catalog().get(&schema.name).is_some() {
                 Ok(ExecResult::Affected { rows: 0 })
             } else {
@@ -828,6 +1179,9 @@ pub fn execute(db: &mut Database, sql: &str) -> Result<ExecResult, Err> {
             }
         }
         Statement::DropTable { name, if_exists } => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
             if if_exists && db.catalog().get(&name).is_none() {
                 Ok(ExecResult::Affected { rows: 0 })
             } else {
@@ -836,12 +1190,57 @@ pub fn execute(db: &mut Database, sql: &str) -> Result<ExecResult, Err> {
             }
         }
         Statement::CreateSnapshot(name) => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
             db.create_snapshot(&name)?;
             Ok(ExecResult::Affected { rows: 0 })
         }
         Statement::DropSnapshot(name) => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
             db.drop_snapshot(&name)?;
             Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::CreateIndex {
+            name,
+            table,
+            column,
+            if_not_exists,
+        } => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
+            let exists = db
+                .catalog()
+                .get(&table)
+                .is_some_and(|s| s.indexes.contains_key(&name));
+            if if_not_exists && exists {
+                Ok(ExecResult::Affected { rows: 0 })
+            } else {
+                db.create_index(&table, &name, &column)?;
+                Ok(ExecResult::Affected { rows: 0 })
+            }
+        }
+        Statement::DropIndex {
+            name,
+            table,
+            if_exists,
+        } => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
+            let exists = db
+                .catalog()
+                .get(&table)
+                .is_some_and(|s| s.indexes.contains_key(&name));
+            if if_exists && !exists {
+                Ok(ExecResult::Affected { rows: 0 })
+            } else {
+                db.drop_index(&table, &name)?;
+                Ok(ExecResult::Affected { rows: 0 })
+            }
         }
         Statement::Insert {
             table,
@@ -851,6 +1250,44 @@ pub fn execute(db: &mut Database, sql: &str) -> Result<ExecResult, Err> {
         Statement::Select(stmt) => exec_select(db, &stmt),
         Statement::Update { table, set, filter } => exec_update(db, &table, &set, &filter),
         Statement::Delete { table, filter } => exec_delete(db, &table, &filter),
+        Statement::AlterAddColumn { table, column } => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
+            db.alter_add_column(&table, column)?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::AlterDropColumn { table, column } => {
+            if db.in_transaction() {
+                return Err(semantic("DDL is not allowed inside a transaction"));
+            }
+            db.alter_drop_column(&table, &column)?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::Begin => {
+            db.begin_transaction()?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::Commit => {
+            db.commit_transaction()?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::Rollback => {
+            db.rollback_transaction()?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::Savepoint(name) => {
+            db.savepoint(&name)?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::RollbackToSavepoint(name) => {
+            db.rollback_to_savepoint(&name)?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
+        Statement::ReleaseSavepoint(name) => {
+            db.release_savepoint(&name)?;
+            Ok(ExecResult::Affected { rows: 0 })
+        }
     }
 }
 
@@ -867,6 +1304,16 @@ pub fn split_statements(sql: &str) -> Result<Vec<String>, Err> {
                     cur.push(chars.next().unwrap());
                 } else {
                     in_quote = false;
+                }
+            }
+            continue;
+        }
+        if c == '-' && chars.peek() == Some(&'-') {
+            chars.next();
+            for x in chars.by_ref() {
+                if x == '\n' {
+                    cur.push('\n');
+                    break;
                 }
             }
             continue;

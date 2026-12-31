@@ -1,0 +1,2 @@
+time_ns,devices,links,rx_frames,tx_frames,port_drops,link_frames,link_bytes,link_drops,link_busy_ns,throughput_bps,queue_depth_packets,queue_bytes,queue_drops,red_drops,ecn_marks,queue_served,avg_queue_delay_ns,max_queue_delay_ns,pfc_sent,pfc_received,udp_sink_packets,udp_sink_bytes,node_crashes,node_boots,node_down_ns,crash_dropped_frames,crash_dropped_bytes
+3000000368,2,1,5,5,0,5,462,0,368,1232,0,0,0,0,0,0,0,0,0,0,3,192,0,0,0,0,0

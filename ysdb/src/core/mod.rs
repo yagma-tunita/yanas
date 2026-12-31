@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod clock;
+pub mod compress;
 pub mod crc32c;
 pub mod db;
 pub mod error;
@@ -9,4 +10,5 @@ pub mod log;
 pub mod manifest;
 pub mod memtable;
 pub mod sstable;
+pub mod topology;
 pub mod types;

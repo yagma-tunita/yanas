@@ -1,4 +1,4 @@
-﻿use crate::core::catalog::{ColumnDef, ColumnType, TableSchema};
+use crate::core::catalog::{ColumnDef, ColumnType, KeyEncoding, TableSchema};
 use crate::core::db::Database;
 use crate::core::error::{Err, ErrCode};
 use crate::core::types::WriteOp;
@@ -90,20 +90,44 @@ enum AggFn {
 }
 
 #[derive(Debug, Clone)]
+struct HavingCond {
+    agg: AggFn,
+    arg: Option<String>,
+    op: CmpOp,
+    value: Literal,
+}
+
+#[derive(Debug, Clone)]
 struct OrderSpec {
     column: String,
     desc: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JoinKind {
+    Inner,
+    Left,
+}
+
+#[derive(Debug, Clone)]
+struct JoinSpec {
+    kind: JoinKind,
+    table: String,
+    left: String,
+    right: String,
 }
 
 #[derive(Debug, Clone)]
 struct SelectStmt {
     items: Vec<SelectItem>,
     table: String,
+    join: Option<JoinSpec>,
     as_of: Option<u64>,
     known_seq: Option<u64>,
     snapshot: Option<String>,
     filter: Filter,
     group_by: Vec<String>,
+    having: Vec<HavingCond>,
     order: Vec<OrderSpec>,
     limit: Option<u64>,
 }
@@ -120,6 +144,17 @@ enum Statement {
     },
     CreateSnapshot(String),
     DropSnapshot(String),
+    CreateIndex {
+        name: String,
+        table: String,
+        column: String,
+        if_not_exists: bool,
+    },
+    DropIndex {
+        name: String,
+        table: String,
+        if_exists: bool,
+    },
     Insert {
         table: String,
         columns: Vec<String>,
@@ -135,6 +170,20 @@ enum Statement {
         table: String,
         filter: Filter,
     },
+    AlterAddColumn {
+        table: String,
+        column: ColumnDef,
+    },
+    AlterDropColumn {
+        table: String,
+        column: String,
+    },
+    Begin,
+    Commit,
+    Rollback,
+    Savepoint(String),
+    RollbackToSavepoint(String),
+    ReleaseSavepoint(String),
 }
 
 pub(super) fn syntax(msg: impl Into<String>) -> Err {

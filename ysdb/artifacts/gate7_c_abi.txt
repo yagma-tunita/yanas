@@ -1,0 +1,5 @@
+﻿C ABI link/run checks passed
+  abi_full: abi_full ok rows=2 saw_null=1
+  demo_c: device_id: dev-01 | 23.5
+  demo_cpp: ysdb version: 1.0.0
+1 | bolt | 2.50

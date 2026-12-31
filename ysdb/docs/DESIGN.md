@@ -1,6 +1,6 @@
 # ysdb design
 
-Status: stage 0 (engineering foundation). This document captures the frozen
+Status: 1.0.0 implementation complete. This document captures the frozen
 decisions and the staged roadmap for `ysdb`. The full working notes live
 outside this repository; this file is the authoritative English design summary.
 
@@ -53,12 +53,16 @@ Database -> Table -> RowKey -> ColumnFamily (cfId) -> Qualifier -> Timestamp -> 
 - Visibility: the newest entry with `ts <= asOf` (or latest when no `asOf`) is
   returned unless it is a tombstone or its TTL has expired. Tombstones are
   never hidden by TTL. "Latest" means maximum `(ts, seq)`, not maximum `seq`.
+
 - Row existence: a row exists while it has at least one visible cell.
 
 SQL mapping: single primary key column (`INT` or `TEXT`); `rowKey` is the
-order-preserving encoding of that key (big-endian 8-byte INT or raw UTF-8
-TEXT). Column types: `INT` (int64), `FLOAT` (double), `TEXT` (UTF-8),
-`BLOB` (raw bytes). Missing columns read as SQL NULL.
+order-preserving encoding of that key. TEXT uses raw UTF-8 bytes. INT uses
+8-byte big-endian with the sign bit flipped so negative values sort before
+positive values (`KeyEncoding::SignedOrder`, table schema v3); legacy v1/v2
+schemas use raw big-endian bytes (`KeyEncoding::LegacyBigEndian`) and keep
+working unchanged. Column types: `INT` (int64), `FLOAT` (double), `TEXT`
+(UTF-8), `BLOB` (raw bytes). Missing columns read as SQL NULL.
 
 ## 4. Key encoding
 
@@ -86,12 +90,21 @@ Ranges:
 
 ### Layout
 
-- `<db>.yb` main file: fixed header; from stage 2 it carries dual-slot
-  Manifest (A/B).
-- `<db>.yb.wal` (or `.wal.<n>`) shared write-ahead log.
-- `<db>.yb.sst.<cfId>.<fileId>` per-column-family SSTables.
-- `<db>.yb.tmp.<n>` temporary files, renamed atomically after fsync.
-- `<db>.yb.lock` process-exclusive lock.
+- `<db>.yb` main file: fixed 32-byte header (magic, version, CRC32C).
+- `<db>.yb.manifest` dual-slot manifest (A/B, alternating generations).
+- `<db>.yb.log` / `<db>.yb.log.<n>` segmented shared write-ahead log
+  (retained across flushes for replicas). On rotation the old segment receives
+  an advisory CRC-protected `<segment>.meta` sidecar (`magic YDBLMETA`, version
+  1, `max_seq`); open may skip decoding a covered non-active segment only when
+  its sidecar is valid and `max_seq <=` the minimum `last_seq` of both durable
+  manifest slots. Missing/invalid sidecars fall back to full replay; strict
+  integrity verification always replays all segments.
+- `<db>.yb.sst.<tableHex>.<cfId>.<fileId>` per-table/column-family SSTables
+  (written as `.tmp` then atomically renamed after fsync). SSTs replaced by
+  flush/compaction/drop are retained while the older manifest slot still
+  references them; startup and post-manifest-save garbage collection delete
+  only files referenced by neither valid slot (and stale `.tmp` files).
+- `<db>.yb.lock` process-exclusive lock (`ErrCode::Busy` if held).
 
 ### Write path
 
@@ -117,7 +130,12 @@ snapshot `(seq, SST list, MemTable view)`; writers never block readers.
 Payload: `[seqFirst: u64 LE] [opCount: u32 LE]` followed by ops
 (`1=Put, 2=Delete, 3=CreateTable, 4=DropTable`), integers little-endian,
 byte strings length-prefixed with original bytes. CRC covers the type, length
-and payload. Recovery handles torn tails and corruption per the rules below.
+and stored payload. Record type 1 stores the payload raw; record type 2
+stores a greedy-LZ compressed payload (`[compressedPayload]`, same payload
+schema after decompression to at most 64 MiB). For payloads >= 64 bytes the
+writer picks type 2 only when compression shrinks the payload; readers accept
+both types and decode_stream/replay validate/decompress before parsing.
+Recovery handles torn tails and corruption per the rules below.
 
 ### Recovery and corruption rules
 
@@ -126,33 +144,130 @@ and payload. Recovery handles torn tails and corruption per the rules below.
 - Full length read but CRC mismatch: if at exact EOF, treat as torn tail in
   lenient mode (default) or `Corrupt` in strict mode; if data follows, return
   `Corrupt` and refuse to open.
-- Declared length beyond limit (256 MiB) or illegal reserved/type fields:
+- Declared length beyond limit (64 MiB) or illegal reserved/type fields:
   `Corrupt`.
 - Corruption must never be silently reported as an empty result.
 
 ### SSTable (stage 2)
 
 Per-CF sorted files: data blocks (~4 KiB, restart points, block CRC), index
-block (max key -> offset/length), Bloom filter (10 bit/key, k=7), meta block
+block (max key -> offset), Bloom filter (10 bit/key, k=7), meta block
 (key range, seq range, entry count, cfId, level), fixed footer with magic,
 version, offsets and footer CRC. Full-on-open verification by default; `Fast`
-mode checks manifest/footer/index/Bloom and verifies blocks on read.
+mode checks manifest/footer/index/Bloom and verifies blocks on read. SST
+v4 writes data blocks as kind 1 (raw) or kind 5 (greedy LZ: literal runs
+1..128 and back-references length 3..130/distance <=65535) when compression
+shrinks the block; readers accept v3 and v4, verify the compressed payload
+CRC32C before decompressing, and cap decompressed blocks at 64 MiB.
+`verify_integrity`/open verification decode every compressed block.
 
 ### Flush and compaction (stage 2)
 
-Freeze MemTable, write sorted tmp SST, fsync, atomic rename, update Manifest,
-then release the old MemTable and obsolete WAL segments. Compaction merges L0
-into L1+ by size ratio, dropping tombstones only at the bottom level when older
-than every active snapshot, versions beyond the retention count, and expired
-TTL entries. Single background worker with a bounded close wait. Sharded LRU
-block cache bounded by bytes.
+Freeze MemTables, write sorted tmp SSTs, fsync, atomic rename, persist the
+Manifest with the catalog as of `last_seq`, then release the old MemTables and
+rotate to a new active log segment. Compaction merges SSTs per `(table, cf)`,
+retaining the newest `versions` entries per cell, the newest entry visible to
+each named snapshot, and dropping expired TTL entries unless pinned by a
+snapshot (tombstones are always retained). Compaction has two modes: explicit
+`compact()` folds every level of a column family into one level-1 SST;
+automatic tiered compaction runs after flush and merges all SSTs of a level
+into one SST at the next level whenever a level reaches
+`Options.compaction_fanout` files (default 4, 0 disables). Tiered merges only
+touch one level, so write amplification is bounded per level while reads merge
+all levels; per-level version pruning keeps at least the global top-N versions
+and every snapshot-visible version, and tombstones are never dropped.
+Automatic tiered compaction is executed by a background worker thread: the
+main thread snapshots the selected `Arc<SsTable>` handles, reserved file id,
+schema/pruning inputs and spawns `ysdb-bg-compact`; the worker merges entries
+and writes an fsynced `.sst.<table>.<cf>.<id>.bg` temp file off the write path.
+The next poll (`write_batch`, `flush`), explicit `wait_background_compaction()`,
+or `compact()` joins a finished job, validates that its selected manifest refs
+are still present, renames `.bg` to `.sst` atomically, opens/verifies the new
+handle, saves the manifest and swaps handles matching the removed refs'
+metadata (so flushes that added same-level SSTs while the job ran are retained).
+A failed/discarded job removes its temp files; stale `.bg` files are removed on
+open; `Drop` joins the worker and discards an uninstalled result. A pending
+background job applies write backpressure only when total SSTs reach twice the
+fanout. Each SST keeps a bounded 64-block in-memory block cache.
+After flush, covered inactive log segments are pruned oldest-first when the
+log directory exceeds `Options.log_retention_bytes` (default 256 MiB, 0
+disables). Pruning (manual `prune_logs_before`, `prune_logs_to_size` or the
+automatic budget) never removes a segment whose max seq is past the minimum
+`last_seq` of the two durable manifest slots, so a fallback to the older slot
+can still replay every committed write. The same two-generation rule governs
+SST retention.
+
+### Recovery observability, topology and deep verification
+
+Open accumulates a `RecoveryInfo` report (log segments, meta-skipped and
+replayed segments, replayed batches, truncated tail bytes, max replayed seq)
+exposed by `Database::recovery_info()` and CLI `ysdb stats`. Log sidecar meta
+v2 stores `(max_seq, segment_len)`; open skips a covered non-active segment
+only when its CRC, length and `max_seq <= min(last_seq of both manifest
+slots)` all agree, otherwise it falls back to full replay. `verify_integrity`
+strictly replays every retained segment (sequence must be strictly increasing),
+checks sidecar meta CRC/length/max_seq against actual replay, verifies every
+SST reference in the newest and older durable manifest generations (duplicates,
+unknown table/family, missing file, metadata mismatch, every block), checks
+snapshots are not ahead of applied_seq, and reports corruption rather than
+silently skipping.
+
+Partition-filtered pull: `ysdb pull ... --partition <name>` sends the partition
+name in the request (`filter_len u16`, filter bytes after `since`). The server
+resolves the range from the source topology, always includes catalog ops
+(CreateTable/DropTable), includes Put/Delete ops whose row key satisfies
+`start <= key < end`, and emits each included op as a one-op batch preserving its
+original source seq. The destination calls `apply_filtered_log_bytes`, which
+allows gaps in source seqs by jumping `next_seq` to each incoming op seq while
+still validating catalog/families; full pull keeps strict gap detection with
+`apply_log_bytes`.
+
+The optional `<db>.yb.topology` file defines key-range partitions with
+contiguous starts/ends covering the whole key space, unique names, and a hard
+`redundancy_limit` (1..=1024). Each `PartitionSpec` declares `replicas` in
+`1..=redundancy_limit`; the effective replica count is min(partition replicas,
+redundancy_limit). Replica assignment is deterministic (FNV-based ranking by
+partition name + node) and truncated to the effective count and available
+nodes. Topology is validated on open, written via temp+rename+directory sync,
+copied by backups, and surfaced by `ysdb topology`. Setting topology is
+rejected in read-only mode and inside DML transactions.
+
+Public write APIs validate `Options.max_key_bytes` (64 KiB),
+`max_qualifier_bytes` (64 KiB), `max_value_bytes` (16 MiB), `max_batch_ops`
+(100,000) and `max_name_bytes` (255) before touching the WAL. Rejected writes
+return `InvalidArg` without advancing seq or mutating in-memory state.
+Sequence allocation is checked for overflow. SQL `LIKE` uses an O(1)-memory
+greedy matcher so hostile patterns cannot allocate a quadratic DP table.
 
 ### Concurrency
 
-One write lock serializes batches; readers use snapshots without blocking
-writers. Compaction consults the active-snapshot registry so pinned versions
-are retained. No cross-statement interactive transactions in v0.1; each SQL
-statement is one atomic batch.
+The Rust API requires `&mut Database` for writes, flush and compaction;
+callers share readers via `Arc<RwLock<Database>>` with `&self` read paths.
+Documentation and log readers capture the current in-memory state without
+blocking other readers. Compaction consults the persistent snapshot map so
+pinned versions are retained. Each write batch / SQL statement is one atomic
+batch; explicit DML transactions (`begin_transaction`/`commit_transaction`/
+`rollback_transaction`, SQL `BEGIN`/`COMMIT`/`ROLLBACK`) stage writes in
+memory (visible to that handle's reads) and commit all staged ops as one
+atomic WAL record. Rollback restores cloned MemTables, secondary indexes,
+in-session changes and `next_seq`; no WAL bytes were written before commit, so
+crash-before-commit leaves no trace and a torn commit record is discarded by
+WAL recovery. DDL/snapshots/flush/compaction/prune/replication maintenance are
+rejected while a transaction is active. The transaction state lives on the
+`Database`; callers must hold exclusive access to that handle for the whole
+transaction (single-handle CLI/FFI sessions do).
+
+`Database::read_snapshot()` creates a lightweight MVCC read snapshot: it
+captures the current `seq` (so newer writes are invisible), clones the
+MemTables for unflushed state, clones the catalog and secondary-index map, and
+shares SST handles via `Arc<SsTable>`. Later flush/compaction/tiered merges,
+log pruning and two-generation GC replace or unlink files only for the live
+database; the snapshot's open handles and frozen MemTables remain readable, so
+snapshot reads are independent of the write lock and can run concurrently on
+other threads (`ReadSnapshot: Send + Sync`). TTL evaluation in a snapshot uses
+the creation timestamp unless an explicit `valid_ts` is supplied. Snapshots
+are in-memory and do not create on-disk manifest entries; named persistent
+snapshots remain available through `create_snapshot`/`AS OF SNAPSHOT`.
 
 ## 6. SQL subset v0.1
 
@@ -171,7 +286,7 @@ DROP TABLE t;
 INSERT INTO t (id, temperature, payload) VALUES ('dev-01', 23.5, X'0102FF');
 
 SELECT * | col | COUNT(*) | SUM(col) | MIN(col) | MAX(col), ...
-  FROM t
+  FROM t [[INNER | LEFT [OUTER]] JOIN t2 ON t.col = t2.col]
   [AS OF TIMESTAMP 'YYYY-MM-DD HH:MM:SS[.ffffff]']
   [WHERE col (=|!=|<|<=|>|>=) lit [AND ...]]
   [ORDER BY col [ASC|DESC], ...]
@@ -180,7 +295,45 @@ SELECT * | col | COUNT(*) | SUM(col) | MIN(col) | MAX(col), ...
 UPDATE t SET col = lit, ... [WHERE cond];
 
 DELETE FROM t [WHERE cond];
+
+ALTER TABLE t ADD [COLUMN] col TYPE [FAMILY f];
+ALTER TABLE t DROP [COLUMN] col;
 ```
+
+Transaction syntax: `BEGIN [TRANSACTION]; ... COMMIT [TRANSACTION]` or
+`ROLLBACK [TRANSACTION]`. BEGIN/COMMIT/ROLLBACK and DML/DQL may be mixed as
+separate statements on the same Database/CLI/C handle; nested BEGIN and
+COMMIT/ROLLBACK without an active transaction report `SQL_SEMANTIC`; DDL and
+snapshot statements inside an active transaction report `SQL_SEMANTIC`.
+Savepoints: `SAVEPOINT name`, `ROLLBACK [TRANSACTION] TO [SAVEPOINT] name`,
+`RELEASE [SAVEPOINT] name` (also `savepoint`, `rollback_to_savepoint`,
+`release_savepoint` in Rust). A savepoint snapshots staged WAL op count/bytes,
+MemTables, secondary indexes, in-session changes and `next_seq`; rolling back
+truncates staged ops and restores those snapshots while keeping the named
+savepoint and discarding later ones; release discards the named and later
+savepoints. Duplicate names report `Exists`, missing names/savepoint operations
+outside a transaction report `NotFound`/`SQL_SEMANTIC`.
+
+JOIN semantics: one `[INNER]` or `LEFT [OUTER] JOIN` of two different tables with a single
+equality predicate `ON left = right`; either side must resolve to a column of
+a different table. Names may be qualified (`table.col`) or unqualified when
+unambiguous across both tables; ambiguous unqualified names report
+`SQL_SEMANTIC`. Joined rows expose qualified keys for all columns and plain
+keys for columns unique to one side; output labels preserve the requested
+name (`*` expands to `left.col`, `right.col`). WHERE, ORDER BY and LIMIT work
+on joined rows; GROUP BY/HAVING, aggregates, HISTORY and self-JOIN are
+rejected. LEFT JOIN emits unmatched left rows with NULL right-side cells
+after applying ON matching; WHERE then filters joined rows as usual. Joins
+respect AS OF / AS KNOWN / AS OF SNAPSHOT by collecting both
+sides under the same temporal/sequence bound.
+
+Schema evolution: `ALTER TABLE ADD COLUMN` validates the new name/family,
+updates the persisted table schema via a WAL `CreateTable` record and leaves
+existing rows with a missing cell (reads as SQL NULL); it is usable
+immediately for new writes. `DROP COLUMN` removes the column from the schema
+and hides existing cells from SQL (the cells remain on disk for raw/historical
+access); dropping the primary key or a column referenced by an index is
+rejected. Both statements are DDL and rejected inside DML transactions.
 
 Semantics: strict typing (no implicit conversion); INSERT on an existing key
 is a per-column upsert (D7); UPDATE/DELETE are atomic single-batch operations
@@ -199,52 +352,97 @@ messages come from a per-handle `ysdb_errmsg`. Library-allocated memory is
 freed with `ysdb_free`; borrowed pointers are valid until the next step or
 reset.
 
-Planned surface: open/close/errmsg/free, put/get/delete/scan/iterators,
-`ysdb_exec`, prepared statements with bind/step/column accessors, later batch
-and native table APIs. Examples: `examples/c/`, `examples/cpp/`.
+Implemented surface: open/close/errmsg/version/flush, KV put/get/delete,
+`ysdb_exec`, `ysdb_query` with row callback, prepared statements
+(`ysdb_prepare`/`ysdb_step`/`ysdb_column_*`/`ysdb_finalize`). Examples:
+`examples/c/demo.c`, `examples/cpp/demo.cpp`. Batch/native wide-column
+bindings and iterator cursors remain future work.
 
 ## 8. x64 optimization (stage 4)
 
-Only hot paths: CRC32C (SSE4.2 `_mm_crc32_u64` multi-stream) and optional
-columnar/PAX SIMD scanning/aggregation; vector distance is stage 5. Every
-kernel has a scalar fallback selected by cached CPUID checks (AVX2 also checks
-OSXSAVE/XCR0), differential tests against the scalar version and published
-micro-benchmarks. Hand-written assembly only if benchmarks justify it.
+Implemented hot path: CRC32C on x86_64 uses a hand-written x64 assembly
+routine (`ysdb_crc32c_x64`, 8-byte `crc32` chunks plus byte tail) in Intel
+syntax, with a scalar compile-time-table fallback. Dispatch checks SSE4.2 via
+runtime CPUID detection on every call (the standard library caches CPUID);
+Windows x64 and Linux x64 calling conventions are handled by separate cfg
+blocks, and all other targets use the portable scalar path. Both `crc32c` and
+`crc32c_extend` share the routine, with seed/complement handled inside the
+assembly. Differential tests compare hardware and scalar results for every
+length 0..4096 across aligned/unaligned offsets, plus standard vectors.
+SST scan lookups use whole-file range rejection and binary search over block
+indexes; POSIX `FileSystem::sync_dir` fsyncs parent directories after SST
+rename/GC and new log segment creation.
 
 ## 9. Toolchain and testing
 
 - Rust/Cargo toolchain on Windows and POSIX hosts; platform differences are
   isolated in the `fs` layer (durability, atomic rename, file locking).
-- Built-in `cargo test` harness plus integration tests (`tests/`); optional
-  `proptest`/`cargo-fuzz` for randomized differential and parser fuzzing.
-- Test matrix: unit/boundary tests; randomized differential tests against an
-  in-memory reference model; crash recovery via child-process `abort()`;
-  corruption injection at every record/byte/block region; parser fuzz;
-  concurrency with TSAN; differential tests for SIMD kernels; reproducible
-  benchmarks (sequential/random write, point read, scan, space, recovery,
-  startup, peak memory) documented in `docs/benchmarks.md`.
+- Built-in `cargo test` harness plus integration tests (`tests/`); all
+  deterministic fuzz/differential loops use fixed-seed in-test PRNGs with no
+  external crates.
+- Test matrix (see `docs/VERIFICATION.md`): unit/boundary tests; deterministic
+  fuzz/differential tests for key codec, WAL log decode, SST block decode/SST
+  contents vs `BTreeMap`, SQL parser/executor, index maintenance and
+  TTL/snapshot/compaction visibility; crash recovery via a child-process
+  `std::process::abort()` helper (`src/bin/ysdb_crash_child.rs`) with injected
+  partial writes at WAL, SST, Manifest, compaction and snapshot points;
+  corruption matrix covering WAL/log, SST, Manifest and checkpoint/snapshot
+  metadata; concurrency stress with parallel readers plus writer/flush/
+  compaction; joint verification against `sim` state/report/checkpoint/journal
+  fixtures; C/C++ ABI compile/link/run checks; reproducible benchmarks with
+  allocation tracking documented in `docs/BENCHMARKS.md`.
 - File-system abstraction supports fault injection (fail after N writes, short
   write, sync failure) using Win32 `FlushFileBuffers`, `MoveFileExW` atomic
   replace, `LockFileEx`.
 
 ## 10. Roadmap
 
-- **Stage 0 (current):** toolchain, error codes (done), CRC32C scalar, key
-  encoding, fs abstraction with fault injection, test harness, initial format
-  and SQL docs.
-- **Stage 1:** WAL, catalog, per-CF MemTable, visibility/TTL/AS OF resolution,
-  Database facade (open/close/put/delete/writeBatch/get/scan), minimal C ABI,
-  C example, recovery/differential/corruption tests.
-- **Stage 2:** SSTable, Bloom filter, merge iterator, Manifest dual slots,
-  flush, compaction, WAL rotation, block cache, background worker, snapshot
-  registry, Full/Fast verification, `ysdb check`.
-- **Stage 3:** SQL lexer/parser/AST/executor, prepared statements and full SQL
-  C ABI, CLI (`ysdb <file> -c "SQL"`, REPL, `.tables/.schema/.quit`), SQL
-  fuzzing and reference-model differential tests.
-- **Stage 4:** CRC32C SSE4.2 + dispatch, optional columnar blocks/SIMD,
-  benchmarks, fuzzing, CI, 0.1.0 release with C/C++ C-ABI examples and docs.
-- **Stage 5 (optional, post-core):** columnar/PAX optimization, vector index,
-  RESP-compatible server as a separate module.
+- **Stage 0 (done):** toolchain, error codes, CRC32C scalar, key encoding, fs
+  abstraction with fault injection, test harness, format and SQL docs.
+- **Stage 1 (done):** WAL, catalog, per-CF MemTable, visibility/TTL/AS OF
+  resolution, Database facade (open/close/put/delete/writeBatch/get/scan),
+  minimal C ABI, C example, recovery/differential/corruption tests.
+- **Stage 2 (done):** SSTable v3, Bloom filter, Manifest dual slots with
+  alternating generations, flush, per-CF compaction, log rotation, bounded
+  block cache, snapshot pinning, Full/Fast verification, `ysdb check`.
+  Background worker thread for background compaction completed in Stage 9 (auto-flush/auto-merge of inline paths run
+  inline on the write path).
+- **Stage 3 (done):** SQL lexer/parser/AST/executor (GROUP BY/HAVING, OR/IN/
+  LIKE/BETWEEN, ORDER BY/LIMIT, aggregates, AS OF/SNAPSHOT/AS KNOWN, HISTORY),
+  secondary indexes, named snapshots, prepared statements, CLI with
+  check/logs/backup/branch/sync/serve/pull/prune/bench, SQL tests including
+  reference-model and historical index coverage.
+- **Stage 4 (done):** software CRC32C with scalar code, benchmarks in
+  `docs/BENCHMARKS.md`, C and C++ header compile/link/run checks
+  (`scripts/gate7_c_abi.ps1`), full 8-gate verification scripts/artifacts
+  (`docs/VERIFICATION.md`), compatibility and sim joint verification docs,
+  1.0.0 in-tree release. Optional SSE4.2 dispatch remains future work.
+- **Stage 5 (done):** production hardening: two-generation SST/log retention
+  with startup GC, fallback-safe log pruning and automatic size-based log
+  retention, checked resource/sequence limits, signed INT primary-key ordering
+  with legacy schema compatibility, linear-memory LIKE matching, `ysdb stats`
+  and `ysdb gc`, mixed x64 assembly SSE4.2 CRC32C dispatch, POSIX directory
+  fsync, SST index binary-search range scans, plus
+  `tests/production_hardening.rs` (gate 9).
+- **Stage 6 (done):** tiered per-level compaction with configurable fanout and
+  snapshot/version/TTL-preserving partial merges, differential model test with
+  many flushes/levels and reopen verification.
+- **Stage 7 (done):** MVCC read snapshots (`Database::read_snapshot` →
+  `ReadSnapshot`) with frozen MemTables and `Arc` SST handles, concurrent
+  snapshot readers alongside writer/flush/compaction/GC stress test.
+- **Stage 8 (done):** schema evolution (`ALTER TABLE ADD/DROP COLUMN`), C ABI
+  transaction/stats/verify entry points, RAII transaction guard, and
+  marker-guarded crash-safe backup/open invariants.
+- **Stage 9 (done):** background tiered compaction worker with reserved file
+  ids, `.bg` temp files, atomic install, concurrent-flush-safe handle matching,
+  Drop joining/cleanup and write-stall backpressure; transaction savepoints.
+- **Stage 10 (done):** two-table INNER JOIN with qualified/unqualified column
+  resolution, temporal/as-known join bounds and joined WHERE/ORDER/LIMIT.
+- **Stage 11 (done):** recovery diagnostics (`RecoveryInfo`), deep verification
+  of both manifest generations/log sidecars/sequence, persistent key-range
+  topology with hard redundancy cap and deterministic replica assignment.
+- **Stage 12 (optional, post-core):** columnar/PAX optimization, ANN vector
+  index, RESP-compatible server as a separate module.
 
 ## 11. Risks and mitigations
 
@@ -252,7 +450,30 @@ micro-benchmarks. Hand-written assembly only if benchmarks justify it.
   lists; no SQL/FFI/assembly before the storage loop works.
 - Format churn: version every format from day one; document before coding.
 - Crash consistency: WAL first, atomic rename + dual-slot Manifest, injected
-  faults and child-process abort tests.
+  faults and child-process abort tests. Opening an existing main file requires
+  a manifest (missing manifest/main-mismatch is `Corrupt`, never an implicitly
+  empty database); backups carry a `.backup.incomplete` marker copied files are
+  fsynced and the manifest is written last, and the marker is removed only
+  after directory sync, so leftover partial backups are rejected on open.
 - Memory safety: `-W4`, bounded parsing, RAII, ASan/UBSan, fuzzing, TSAN for
   concurrency.
 - Time base: UTC microseconds via injectable Clock; tests use a fixed clock.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

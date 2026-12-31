@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
@@ -122,7 +122,7 @@ impl Lexer {
                 let chars: Vec<char> = hex.chars().collect();
                 for pair in chars.chunks(2) {
                     let h = pair[0].to_digit(16).ok_or_else(|| {
-                        syntax(format!("SQL syntax error at {line}:{col}: bad blob hour"))
+                        syntax(format!("SQL syntax error at {line}:{col}: bad blob hex"))
                     })?;
                     let l = pair[1].to_digit(16).ok_or_else(|| {
                         syntax(format!("SQL syntax error at {line}:{col}: bad blob hex"))
@@ -300,6 +300,16 @@ impl Parser {
         }
     }
 
+    fn parse_col_ref(&mut self) -> Result<String, Err> {
+        let mut name = self.expect_ident()?;
+        while matches!(self.peek(), Tok::Sym('.')) {
+            self.bump();
+            let part = self.expect_ident()?;
+            name.push('.');
+            name.push_str(&part);
+        }
+        Ok(name)
+    }
     fn parse_ops(&mut self) -> Result<Filter, Err> {
         let mut or_groups: Filter = Vec::new();
         loop {
@@ -308,12 +318,13 @@ impl Parser {
                 if self.is_kw("ORDER")
                     || self.is_kw("LIMIT")
                     || self.is_kw("GROUP")
+                    || self.is_kw("HAVING")
                     || self.is_kw("OR")
                     || matches!(self.peek(), Tok::Eof | Tok::Sym(';'))
                 {
                     break;
                 }
-                let column = self.expect_ident()?;
+                let column = self.parse_col_ref()?;
                 if self.eat_kw("IN") {
                     self.expect_sym('(')?;
                     let mut lits = Vec::new();
@@ -388,6 +399,15 @@ impl Parser {
                     and_terms.push(vec![vec![Pred { column, op, value }]]);
                 }
                 if self.eat_kw("AND") {
+                    if self.is_kw("ORDER")
+                        || self.is_kw("LIMIT")
+                        || self.is_kw("GROUP")
+                        || self.is_kw("HAVING")
+                        || self.is_kw("OR")
+                        || matches!(self.peek(), Tok::Eof | Tok::Sym(';'))
+                    {
+                        return Err(syntax("SQL syntax error: dangling AND in WHERE"));
+                    }
                     continue;
                 }
                 break;
@@ -467,6 +487,9 @@ impl Parser {
                     }
                     pk = Some(col_name.clone());
                 }
+                if columns.iter().any(|c: &ColumnDef| c.name == col_name) {
+                    return Err(semantic(format!("duplicate column '{col_name}'")));
+                }
                 families.entry(family.clone()).or_insert(0);
                 columns.push(ColumnDef {
                     name: col_name,
@@ -539,6 +562,8 @@ impl Parser {
             families,
             ttl,
             versions,
+            indexes: BTreeMap::new(),
+            key_encoding: KeyEncoding::SignedOrder,
         };
         Ok(Statement::CreateTable {
             schema,
@@ -592,7 +617,7 @@ impl Parser {
                     {
                         self.bump();
                         self.expect_sym('(')?;
-                        let col = self.expect_ident()?;
+                        let col = self.parse_col_ref()?;
                         self.expect_sym(')')?;
                         items.push(SelectItem::History(col));
                     }
@@ -608,7 +633,7 @@ impl Parser {
                             self.bump();
                             None
                         } else {
-                            Some(self.expect_ident()?)
+                            Some(self.parse_col_ref()?)
                         };
                         self.expect_sym(')')?;
                         let f = match s.to_ascii_uppercase().as_str() {
@@ -622,7 +647,7 @@ impl Parser {
                         }
                         items.push(SelectItem::Aggregate(f, arg));
                     }
-                    Tok::Ident(_) => items.push(SelectItem::Column(self.expect_ident()?)),
+                    Tok::Ident(_) => items.push(SelectItem::Column(self.parse_col_ref()?)),
                     other => return Err(syntax(format!("expected select item, got {other:?}"))),
                 }
             }
@@ -634,14 +659,45 @@ impl Parser {
         }
         self.expect_kw("FROM")?;
         let table = self.expect_ident()?;
+        let mut join = None;
+        let join_kind = if self.eat_kw("INNER") {
+            self.expect_kw("JOIN")?;
+            Some(JoinKind::Inner)
+        } else if self.eat_kw("LEFT") {
+            let _ = self.eat_kw("OUTER");
+            self.expect_kw("JOIN")?;
+            Some(JoinKind::Left)
+        } else if self.eat_kw("JOIN") {
+            Some(JoinKind::Inner)
+        } else {
+            None
+        };
+        if let Some(kind) = join_kind {
+            let join_table = self.expect_ident()?;
+            self.expect_kw("ON")?;
+            let left = self.parse_col_ref()?;
+            match self.bump() {
+                Tok::Op(s) if s == "=" => {}
+                other => return Err(syntax(format!("expected '=' in JOIN ON, got {other:?}"))),
+            }
+            let right = self.parse_col_ref()?;
+            join = Some(JoinSpec {
+                kind,
+                table: join_table,
+                left,
+                right,
+            });
+        }
         let mut stmt = SelectStmt {
             items,
             table,
+            join,
             as_of: None,
             known_seq: None,
             snapshot: None,
             filter: Vec::new(),
             group_by: Vec::new(),
+            having: Vec::new(),
             order: Vec::new(),
             limit: None,
         };
@@ -656,9 +712,66 @@ impl Parser {
             if self.eat_kw("GROUP") {
                 self.expect_kw("BY")?;
                 loop {
-                    stmt.group_by.push(self.expect_ident()?);
+                    stmt.group_by.push(self.parse_col_ref()?);
                     if matches!(self.peek(), Tok::Sym(',')) {
                         self.bump();
+                        continue;
+                    }
+                    break;
+                }
+                continue;
+            }
+            if self.eat_kw("HAVING") {
+                loop {
+                    let fname = self.expect_ident()?;
+                    let agg = match fname.to_ascii_uppercase().as_str() {
+                        "COUNT" => AggFn::Count,
+                        "SUM" => AggFn::Sum,
+                        "MIN" => AggFn::Min,
+                        "MAX" => AggFn::Max,
+                        other => {
+                            return Err(semantic(format!("unsupported HAVING function {other}")));
+                        }
+                    };
+                    self.expect_sym('(')?;
+                    let arg = if matches!(self.peek(), Tok::Star) {
+                        self.bump();
+                        None
+                    } else {
+                        Some(self.parse_col_ref()?)
+                    };
+                    self.expect_sym(')')?;
+                    if matches!(agg, AggFn::Count) && arg.is_some() {
+                        return Err(semantic("only COUNT(*) is supported"));
+                    }
+                    let op = match self.bump() {
+                        Tok::Op(s) => match s.as_str() {
+                            "=" => CmpOp::Eq,
+                            "!=" => CmpOp::Ne,
+                            "<" => CmpOp::Lt,
+                            "<=" => CmpOp::Le,
+                            ">" => CmpOp::Gt,
+                            ">=" => CmpOp::Ge,
+                            other => {
+                                return Err(syntax(format!(
+                                    "SQL syntax error: bad operator {other}"
+                                )));
+                            }
+                        },
+                        other => {
+                            return Err(syntax(format!(
+                                "SQL syntax error: expected operator, got {other:?}"
+                            )));
+                        }
+                    };
+                    let value = self.parse_literal()?;
+                    stmt.having.push(HavingCond {
+                        agg,
+                        arg,
+                        op,
+                        value,
+                    });
+                    if self.eat_kw("AND") {
                         continue;
                     }
                     break;
@@ -668,7 +781,7 @@ impl Parser {
             if self.eat_kw("ORDER") {
                 self.expect_kw("BY")?;
                 loop {
-                    let column = self.expect_ident()?;
+                    let column = self.parse_col_ref()?;
                     let desc = if self.eat_kw("DESC") {
                         true
                     } else {
@@ -747,6 +860,46 @@ impl Parser {
         })
     }
 
+    fn parse_alter(&mut self) -> Result<Statement, Err> {
+        self.expect_kw("TABLE")?;
+        let table = self.expect_ident()?;
+        if self.eat_kw("ADD") {
+            let _ = self.eat_kw("COLUMN");
+            let name = self.expect_ident()?;
+            let col_type = match self.bump() {
+                Tok::Ident(s) => match s.to_ascii_uppercase().as_str() {
+                    "INT" => ColumnType::Int,
+                    "FLOAT" => ColumnType::Float,
+                    "TEXT" => ColumnType::Text,
+                    "BLOB" => ColumnType::Blob,
+                    other => return Err(semantic(format!("unknown column type {other}"))),
+                },
+                other => return Err(syntax(format!("expected column type, got {other:?}"))),
+            };
+            let family = if self.eat_kw("FAMILY") {
+                self.expect_ident()?
+            } else {
+                "cf_default".to_string()
+            };
+            if self.eat_kw("PRIMARY") {
+                return Err(semantic("ALTER TABLE ADD cannot declare PRIMARY KEY"));
+            }
+            Ok(Statement::AlterAddColumn {
+                table,
+                column: ColumnDef {
+                    name,
+                    col_type,
+                    family,
+                },
+            })
+        } else if self.eat_kw("DROP") {
+            let _ = self.eat_kw("COLUMN");
+            let column = self.expect_ident()?;
+            Ok(Statement::AlterDropColumn { table, column })
+        } else {
+            Err(syntax("expected ADD or DROP in ALTER TABLE"))
+        }
+    }
     fn parse_update(&mut self) -> Result<Statement, Err> {
         let table = self.expect_ident()?;
         self.expect_kw("SET")?;
@@ -777,12 +930,45 @@ impl Parser {
         let stmt = if self.eat_kw("CREATE") {
             if self.eat_kw("SNAPSHOT") {
                 Statement::CreateSnapshot(self.expect_ident()?)
+            } else if self.eat_kw("INDEX") {
+                let mut if_not_exists = false;
+                if self.eat_kw("IF") {
+                    self.expect_kw("NOT")?;
+                    self.expect_kw("EXISTS")?;
+                    if_not_exists = true;
+                }
+                let name = self.expect_ident()?;
+                self.expect_kw("ON")?;
+                let table = self.expect_ident()?;
+                self.expect_sym('(')?;
+                let column = self.expect_ident()?;
+                self.expect_sym(')')?;
+                Statement::CreateIndex {
+                    name,
+                    table,
+                    column,
+                    if_not_exists,
+                }
             } else {
                 self.parse_create()?
             }
         } else if self.eat_kw("DROP") {
             if self.eat_kw("SNAPSHOT") {
                 Statement::DropSnapshot(self.expect_ident()?)
+            } else if self.eat_kw("INDEX") {
+                let mut if_exists = false;
+                if self.eat_kw("IF") {
+                    self.expect_kw("EXISTS")?;
+                    if_exists = true;
+                }
+                let name = self.expect_ident()?;
+                self.expect_kw("ON")?;
+                let table = self.expect_ident()?;
+                Statement::DropIndex {
+                    name,
+                    table,
+                    if_exists,
+                }
             } else {
                 self.expect_kw("TABLE")?;
                 let mut if_exists = false;
@@ -810,13 +996,37 @@ impl Parser {
                 Vec::new()
             };
             Statement::Delete { table, filter }
+        } else if self.eat_kw("ALTER") {
+            self.parse_alter()?
+        } else if self.eat_kw("BEGIN") {
+            let _ = self.eat_kw("TRANSACTION");
+            Statement::Begin
+        } else if self.eat_kw("COMMIT") {
+            let _ = self.eat_kw("TRANSACTION");
+            Statement::Commit
+        } else if self.eat_kw("ROLLBACK") {
+            if self.eat_kw("TO") {
+                let _ = self.eat_kw("SAVEPOINT");
+                Statement::RollbackToSavepoint(self.expect_ident()?)
+            } else {
+                let _ = self.eat_kw("TRANSACTION");
+                Statement::Rollback
+            }
+        } else if self.eat_kw("SAVEPOINT") {
+            Statement::Savepoint(self.expect_ident()?)
+        } else if self.eat_kw("RELEASE") {
+            let _ = self.eat_kw("SAVEPOINT");
+            Statement::ReleaseSavepoint(self.expect_ident()?)
         } else {
             return Err(syntax(format!(
                 "SQL syntax error: unexpected token {:?}",
                 self.peek()
             )));
         };
-        if !matches!(self.peek(), Tok::Eof | Tok::Sym(';')) {
+        if matches!(self.peek(), Tok::Sym(';')) {
+            self.bump();
+        }
+        if !matches!(self.peek(), Tok::Eof) {
             return Err(syntax(format!(
                 "SQL syntax error: unexpected trailing token {:?}",
                 self.peek()
@@ -843,12 +1053,13 @@ fn parse_duration(s: &str) -> Result<u64, Err> {
     let num: u64 = s[..s.len() - 1]
         .parse()
         .map_err(|_| semantic("bad duration number"))?;
-    Ok(num * mult)
+    num.checked_mul(mult)
+        .ok_or_else(|| semantic("duration overflow"))
 }
 
 fn parse_timestamp(s: &str) -> Result<u64, Err> {
     let s = s.trim();
-    if s.len() < 19 {
+    if s.len() < 19 || !s.is_ascii() {
         return Err(syntax("bad timestamp format"));
     }
     let b = s.as_bytes();
@@ -866,7 +1077,14 @@ fn parse_timestamp(s: &str) -> Result<u64, Err> {
     let h: u64 = s[11..13].parse().map_err(|_| syntax("bad hour"))?;
     let mi: u64 = s[14..16].parse().map_err(|_| syntax("bad minute"))?;
     let sec: u64 = s[17..19].parse().map_err(|_| syntax("bad second"))?;
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 59 {
+    let max_day = match mo {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        _ => return Err(syntax("timestamp out of range")),
+    };
+    if d == 0 || d > max_day || h > 23 || mi > 59 || sec > 59 {
         return Err(syntax("timestamp out of range"));
     }
     let mut frac = 0u64;

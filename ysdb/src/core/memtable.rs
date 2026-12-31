@@ -1,4 +1,4 @@
-﻿use crate::core::keys::decode_key;
+use crate::core::keys::decode_key;
 use crate::core::types::MemEntry;
 use std::collections::{BTreeMap, HashMap};
 
@@ -88,21 +88,32 @@ impl MemTable {
     }
 
     pub fn range_entries(&self, start: &[u8], end: &[u8]) -> Vec<(Vec<u8>, MemEntry)> {
-        self.ordered
-            .range(start.to_vec()..end.to_vec())
-            .filter_map(|(k, id)| {
-                self.nodes.get(*id as usize).map(|n| {
-                    (
-                        k.clone(),
-                        MemEntry {
-                            ts: n.ts,
-                            seq: n.seq,
-                            value: n.value.clone(),
-                        },
-                    )
-                })
+        self.range_entries_from(start, Some(end))
+    }
+
+    pub fn range_entries_from(&self, start: &[u8], end: Option<&[u8]>) -> Vec<(Vec<u8>, MemEntry)> {
+        use std::ops::Bound;
+        let start_bound = Bound::Included(start.to_vec());
+        let iter: Box<dyn Iterator<Item = (&Vec<u8>, &u32)>> = match end {
+            Some(end) => Box::new(
+                self.ordered
+                    .range((start_bound, Bound::Excluded(end.to_vec()))),
+            ),
+            None => Box::new(self.ordered.range((start_bound, Bound::Unbounded))),
+        };
+        iter.filter_map(|(k, id)| {
+            self.nodes.get(*id as usize).map(|n| {
+                (
+                    k.clone(),
+                    MemEntry {
+                        ts: n.ts,
+                        seq: n.seq,
+                        value: n.value.clone(),
+                    },
+                )
             })
-            .collect()
+        })
+        .collect()
     }
 
     pub fn to_entries(&self) -> BTreeMap<Vec<u8>, MemEntry> {

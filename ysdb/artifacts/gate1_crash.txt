@@ -1,0 +1,13 @@
+﻿    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+     Running tests\crash_recovery.rs (target\debug\build\ysdb/53bca44c098f23a7\out\crash_recovery-53bca44c098f23a7.exe)
+
+running 6 tests
+test child_abort_during_snapshot_manifest_write_keeps_database_usable ... ok
+test child_abort_mid_wal_append_truncates_only_tail ... ok
+test child_abort_after_flush_and_unflushed_write_recovers_both ... ok
+test child_abort_after_wal_commit_recovers_all_rows ... ok
+test child_abort_during_compaction_preserves_versions_and_snapshot ... ok
+test child_abort_at_every_flush_stage_recovers_committed_wal ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.15s
+

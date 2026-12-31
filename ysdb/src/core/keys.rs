@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn byte_order_matches_logical_order() {
-        let mut keys = vec![
+        let mut keys = [
             key(b"b", 1, b"x", 1, 1),
             key(b"a", 2, b"x", 5, 9),
             key(b"a", 1, b"y", 5, 9),
@@ -311,5 +311,58 @@ mod tests {
             .read_code(),
             ErrCode::Corrupt
         );
+    }
+
+    struct FuzzRng(u64);
+    impl FuzzRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn bytes(&mut self, max: usize) -> Vec<u8> {
+            let n = (self.next() as usize) % (max + 1);
+            (0..n).map(|_| self.next() as u8).collect()
+        }
+    }
+
+    #[test]
+    fn deterministic_fuzz_key_codec_roundtrip_and_order() {
+        let mut rng = FuzzRng(0x1234_5678_9abc_def1);
+        let mut keys = Vec::new();
+        for _ in 0..1000 {
+            let k = InternalKey {
+                row_key: rng.bytes(12),
+                cf_id: rng.next() as u32,
+                qualifier: rng.bytes(12),
+                ts: rng.next(),
+                seq: rng.next(),
+            };
+            let enc = encode_key(&k);
+            assert_eq!(decode_key(&enc).unwrap(), k);
+            keys.push(k);
+        }
+        let logical_before: Vec<Vec<u8>> = {
+            let mut sorted = keys.clone();
+            sorted.sort_by(|a, b| {
+                a.row_key
+                    .cmp(&b.row_key)
+                    .then(a.cf_id.cmp(&b.cf_id))
+                    .then(a.qualifier.cmp(&b.qualifier))
+                    .then(b.ts.cmp(&a.ts))
+                    .then(b.seq.cmp(&a.seq))
+            });
+            sorted.iter().map(encode_key).collect()
+        };
+        let mut encoded: Vec<Vec<u8>> = keys.iter().map(encode_key).collect();
+        encoded.sort();
+        assert_eq!(encoded, logical_before);
+        for _ in 0..3000 {
+            let raw = rng.bytes(48);
+            if let Ok(k) = decode_key(&raw) {
+                assert_eq!(encode_key(&k), raw);
+            }
+        }
     }
 }

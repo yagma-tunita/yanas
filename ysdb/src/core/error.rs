@@ -1,4 +1,4 @@
-﻿#[repr(i32)]
+#[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrCode {
     Ok = 0,
@@ -15,6 +15,7 @@ pub enum ErrCode {
     NoMem = 11,
     Internal = 12,
     Range = 13,
+    ReadOnly = 14,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +67,7 @@ impl std::fmt::Display for Err {
             ErrCode::NoMem => "NOMEM",
             ErrCode::Internal => "INTERNAL",
             ErrCode::Range => "RANGE",
+            ErrCode::ReadOnly => "READ_ONLY",
         };
 
         match &self.detail {

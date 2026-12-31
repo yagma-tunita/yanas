@@ -1,4 +1,4 @@
-﻿use crate::core::catalog::{Catalog, TableSchema};
+use crate::core::catalog::{Catalog, TableSchema};
 use crate::core::crc32c::crc32c;
 use crate::core::error::{Err, ErrCode};
 use crate::core::fs::{FileOps, FileSystem};
@@ -183,7 +183,12 @@ fn decode_payload(payload: &[u8]) -> Result<ManifestData, Err> {
         for _ in 0..nsnap {
             let name = cur.str()?;
             let seq = cur.u64()?;
-            snapshots.insert(name, seq);
+            if snapshots.insert(name, seq).is_some() {
+                return Err(Err::new(
+                    ErrCode::Corrupt,
+                    "duplicate snapshot name in manifest",
+                ));
+            }
         }
     }
     if cur.remaining() != 0 {
@@ -260,14 +265,23 @@ fn read_slot(file: &mut dyn FileOps, offset: u64) -> Result<Option<ManifestData>
     }
 }
 
-pub fn load_manifest(fs: &dyn FileSystem, path: &Path) -> Result<Option<ManifestData>, Err> {
+/// Load both manifest generations as `(older, newer)`. A single valid slot is
+/// returned as `(None, Some(slot))`. Both generations must be retained so a
+/// fallback after corruption of the newest slot still has its files and logs.
+pub fn load_manifest_generations(
+    fs: &dyn FileSystem,
+    path: &Path,
+) -> Result<(Option<ManifestData>, Option<ManifestData>), Err> {
     if !fs.exists(path) {
-        return Ok(None);
+        return Ok((None, None));
     }
     let mut file = fs.open_read(path)?;
     let len = file.len()?;
     if len == 0 {
-        return Ok(None);
+        return Err(Err::new(
+            ErrCode::Corrupt,
+            "manifest file exists but is empty",
+        ));
     }
     let a = read_slot(&mut *file, 0)?;
     let b = read_slot(&mut *file, SLOT_BYTES as u64)?;
@@ -276,36 +290,38 @@ pub fn load_manifest(fs: &dyn FileSystem, path: &Path) -> Result<Option<Manifest
             ErrCode::Corrupt,
             "manifest slots are both invalid",
         )),
-        (Some(a), None) => Ok(Some(a)),
-        (None, Some(b)) => Ok(Some(b)),
+        (Some(a), None) => Ok((None, Some(a))),
+        (None, Some(b)) => Ok((None, Some(b))),
         (Some(a), Some(b)) => {
             if a.generation >= b.generation {
-                Ok(Some(a))
+                Ok((Some(b), Some(a)))
             } else {
-                Ok(Some(b))
+                Ok((Some(a), Some(b)))
             }
         }
     }
+}
+
+pub fn load_manifest(fs: &dyn FileSystem, path: &Path) -> Result<Option<ManifestData>, Err> {
+    Ok(load_manifest_generations(fs, path)?.1)
 }
 
 pub fn save_manifest(fs: &dyn FileSystem, path: &Path, data: &mut ManifestData) -> Result<(), Err> {
     let mut file = fs.open_rw(path)?;
     let existing_a = read_slot(&mut *file, 0)?;
     let existing_b = read_slot(&mut *file, SLOT_BYTES as u64)?;
-    let mut target_slot = 0usize;
-    let mut max_gen = 0u64;
-    let mut occupied = [false, false];
-    if let Some(a) = existing_a {
-        occupied[0] = true;
-        max_gen = max_gen.max(a.generation);
-    }
-    if let Some(b) = existing_b {
-        occupied[1] = true;
-        max_gen = max_gen.max(b.generation);
-    }
-    if occupied[0] || occupied[1] {
-        target_slot = if occupied[0] { 1 } else { 0 };
-    }
+    let gen_a = existing_a.as_ref().map(|d| d.generation);
+    let gen_b = existing_b.as_ref().map(|d| d.generation);
+    let max_gen = gen_a.unwrap_or(0).max(gen_b.unwrap_or(0));
+    // Always overwrite the older (or invalid) slot so the newest valid
+    // generation survives a crash during the next manifest write.
+    let target_slot = match (gen_a, gen_b) {
+        (None, None) => 0,
+        (None, Some(_)) => 0,
+        (Some(_), None) => 1,
+        (Some(a), Some(b)) if a < b => 0,
+        (Some(_), Some(_)) => 1,
+    };
     let new_gen = max_gen + 1;
     data.generation = new_gen;
     let slot = encode_slot(data)?;
@@ -358,12 +374,30 @@ mod tests {
         assert_eq!(loaded.last_seq, 50);
         assert!(loaded.ssts.is_empty());
 
+        // Third save must return to slot A so the previous generation (slot B)
+        // remains readable if slot A is torn.
+        d.last_seq = 60;
+        save_manifest(&fs, &path, &mut d).unwrap();
+        assert_eq!(d.generation, 3);
         let bytes = fs.read_all(&path).unwrap();
-        let mut bad = bytes.clone();
-        bad[0] = b'X';
-        std::fs::write(&path, &bad).unwrap();
+        assert_eq!(u64::from_le_bytes(bytes[4..12].try_into().unwrap()), 3);
+        assert_eq!(
+            u64::from_le_bytes(bytes[SLOT_BYTES + 4..SLOT_BYTES + 12].try_into().unwrap()),
+            2
+        );
+        let mut bad_new = bytes.clone();
+        bad_new[0] = b'X';
+        std::fs::write(&path, &bad_new).unwrap();
         let loaded = load_manifest(&fs, &path).unwrap().unwrap();
         assert_eq!(loaded.generation, 2);
+        assert_eq!(loaded.last_seq, 50);
+
+        let mut bad_old = bytes.clone();
+        bad_old[SLOT_BYTES] = b'X';
+        std::fs::write(&path, &bad_old).unwrap();
+        let loaded = load_manifest(&fs, &path).unwrap().unwrap();
+        assert_eq!(loaded.generation, 3);
+        assert_eq!(loaded.last_seq, 60);
 
         let mut both_bad = bytes;
         both_bad[0] = b'X';

@@ -1,0 +1,9 @@
+﻿sim fixture regenerated: reports=2 states=2
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running tests\sim_joint.rs (target\debug\build\ysdb/50e97aa014f5f58f\out\sim_joint-50e97aa014f5f58f.exe)
+
+running 1 test
+test joint_verification_with_sim_outputs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+

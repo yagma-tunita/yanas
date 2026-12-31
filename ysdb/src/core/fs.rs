@@ -1,4 +1,4 @@
-﻿use crate::core::error::{Err, ErrCode};
+use crate::core::error::{Err, ErrCode};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,9 @@ pub trait FileOps: Send + Sync {
     }
     fn truncate(&mut self, len: u64) -> Result<(), Err>;
     fn try_lock(&mut self) -> Result<bool, Err>;
+    fn try_lock_shared(&mut self) -> Result<bool, Err> {
+        self.try_lock()
+    }
     fn unlock(&mut self) -> Result<(), Err>;
 }
 
@@ -28,6 +31,11 @@ pub trait FileSystem: Send + Sync {
     fn exists(&self, path: &Path) -> bool;
     fn list_dir(&self, dir: &Path) -> Result<Vec<String>, Err>;
     fn read_all(&self, path: &Path) -> Result<Vec<u8>, Err>;
+    /// Best-effort directory fsync after creating, renaming or removing files.
+    /// Platforms without directory fsync semantics keep the default no-op.
+    fn sync_dir(&self, _dir: &Path) -> Result<(), Err> {
+        Ok(())
+    }
 }
 
 fn io_err(context: &str, e: std::io::Error) -> Err {
@@ -90,6 +98,15 @@ impl FileOps for StdFile {
             Ok(()) => Ok(true),
             Err(std::fs::TryLockError::WouldBlock) => Ok(false),
             Err(std::fs::TryLockError::Error(e)) => Err(io_err("lock", e)),
+        }
+    }
+
+    fn try_lock_shared(&mut self) -> Result<bool, Err> {
+        let file = self.file.lock().unwrap();
+        match file.try_lock_shared() {
+            Ok(()) => Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+            Err(std::fs::TryLockError::Error(e)) => Err(io_err("shared lock", e)),
         }
     }
 
@@ -178,6 +195,13 @@ impl FileSystem for StdFs {
     fn read_all(&self, path: &Path) -> Result<Vec<u8>, Err> {
         std::fs::read(path).map_err(|e| io_err(&format!("read '{}'", path.display()), e))
     }
+
+    #[cfg(unix)]
+    fn sync_dir(&self, dir: &Path) -> Result<(), Err> {
+        let f = File::open(dir).map_err(|e| io_err(&format!("open dir '{}'", dir.display()), e))?;
+        f.sync_all()
+            .map_err(|e| io_err(&format!("sync dir '{}'", dir.display()), e))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -229,12 +253,12 @@ impl FileOps for FaultFile {
     }
 
     fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), Err> {
-        self.append_counted(data)?;
+        self.count_write(data, Some(offset))?;
         self.inner.write_at(offset, data)
     }
 
     fn append(&mut self, data: &[u8]) -> Result<(), Err> {
-        self.append_counted(data)?;
+        self.count_write(data, None)?;
         self.inner.append(data)
     }
 
@@ -262,13 +286,17 @@ impl FileOps for FaultFile {
         self.inner.try_lock()
     }
 
+    fn try_lock_shared(&mut self) -> Result<bool, Err> {
+        self.inner.try_lock_shared()
+    }
+
     fn unlock(&mut self) -> Result<(), Err> {
         self.inner.unlock()
     }
 }
 
 impl FaultFile {
-    fn append_counted(&mut self, data: &[u8]) -> Result<(), Err> {
+    fn count_write(&mut self, data: &[u8], write_offset: Option<u64>) -> Result<(), Err> {
         let n = {
             let mut st = self.state.lock().unwrap();
             st.writes += 1;
@@ -281,7 +309,10 @@ impl FaultFile {
             && data.len() > limit
         {
             if limit > 0 {
-                self.inner.append(&data[..limit])?;
+                match write_offset {
+                    Some(offset) => self.inner.write_at(offset, &data[..limit])?,
+                    None => self.inner.append(&data[..limit])?,
+                }
             }
             return Err(Err::new(ErrCode::Io, "injected short write"));
         }
