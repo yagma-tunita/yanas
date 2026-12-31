@@ -1,0 +1,8 @@
+links (1):
+  A:0 <-> B:0 up delay=5000000 a=1000000000bps/5000000ns b=10000000000bps/1000000ns
+port A:0 mac=02:00:00:00:70:01 ip=10.70.0.1/24 ip6=- vlan=0 state=up
+  link=B:0 linkState=up delay=5000000ns rate=1000000000bps loss=100 dup=0 jitter=0ns mtu=1500 ber=0 nicRate=0
+  queue=off sched=sp queues=0 queueDrops=0 ecnMarks=0
+  pfc=off pfcSent=0 pfcReceived=0 portDown=0 deviceDown=0
+ping timeout from 10.70.0.2 seq=1
+ping reply from 10.70.0.2 seq=2 time=6000475

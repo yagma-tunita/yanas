@@ -1,0 +1,17 @@
+add device A end
+add device B end
+add device C end
+add device D end
+group edge add A B C D
+node crash @edge%50 seed:7
+node status
+node recover @edge%50 seed:7 cold
+node status
+node crash A*
+node status A
+node recover A cold
+fault crash every 2s @edge recover 1s cold count 2
+fault list
+run 6
+node status
+fault clear

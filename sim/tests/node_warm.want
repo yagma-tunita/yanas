@@ -1,0 +1,7 @@
+crashed 1 device(s) at 3000000043
+node A state=crashed crashes=1 boots=0 cold=0 warm=0 lastCrash=3000000043 lastBoot=0 downNs=1000000129 crashDropFrames=0 crashDropBytes=0
+recovered 1 device(s) at 4000000172 warm
+node A state=up crashes=1 boots=1 cold=0 warm=1 lastCrash=3000000043 lastBoot=4000000172 downNs=1000000129 crashDropFrames=0 crashDropBytes=0
+udp-flow A flows=1 active=0
+  flow 1 active=off sent=6 remaining=0 dst=10.73.0.2 port=5000 size=64 interval=1000000000
+udp-sink B enabled=on port=5000 packets=6 bytes=384

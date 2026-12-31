@@ -1,0 +1,36 @@
+﻿    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.35s
+     Running tests\cli.rs (target\debug\build\ysdb/083477da3a8a0544\out\cli-083477da3a8a0544.exe)
+
+running 8 tests
+test cli_bench_reports_all_metrics ... ok
+test cli_one_shot_sql_reports_errors ... ok
+test cli_repl_commands_and_default_database ... ok
+test cli_serve_and_pull_roundtrip_with_token ... ok
+test cli_sql_transactions_commit_rollback_and_errors ... ok
+test cli_pull_partition_filter_and_error_paths ... ok
+test cli_backup_branch_sync_and_prune ... ok
+test cli_version_help_and_demo_check_logs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.91s
+
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s
+     Running unittests src\lib.rs (target\debug\build\ysdb/37d58ec7bd5ff530\out\ysdb-37d58ec7bd5ff530.exe)
+
+running 12 tests
+test sql::tests::group_by_having_order_and_index_queries ... ok
+test sql::tests::sql_aggregates_group_having_min_max_and_empty ... ok
+test sql::tests::insert_arity_errors_do_not_panic ... ok
+test sql::tests::historical_query_ignores_current_value_index ... ok
+test sql::tests::as_of_and_errors ... ok
+test sql::tests::sql_types_escapes_update_delete_and_clauses ... ok
+test sql::tests::create_insert_select_where_order_limit ... ok
+test sql::tests::statement_splitting_handles_comments_and_timestamps ... ok
+test sql::tests::sql_predicates_like_in_between_or_and_nulls ... ok
+test sql::tests::sql_ddl_if_exists_snapshots_and_errors ... ok
+test sql::tests::deterministic_fuzz_sql_parser_and_executor_never_panic ... ok
+test sql::tests::sql_temporal_snapshot_history_errors_and_ttl ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 68 filtered out; finished in 0.17s
+
+

@@ -1,0 +1,20 @@
+port A:0 name=uplink mac=aa:bb:cc:00:70:01 ip=10.70.0.1/24 ip6=- vlan=0 state=up
+  link=B:uplink linkState=up delay=1000000000ns rate=10000000000bps loss=0 dup=0 jitter=0ns mtu=1500 ber=0 nicRate=0
+  queue=off sched=sp queues=0 queueDrops=0 ecnMarks=0
+  pfc=off pfcSent=0 pfcReceived=0 portDown=0 deviceDown=0
+A ports:
+  p0 name=uplink mac=aa:bb:cc:00:70:01 ip=10.70.0.1/24 ip6=- vlan=0 stp=up rx=0 tx=0 drop=0
+device A kind=end ports=1
+port A:0 name=uplink mac=aa:bb:cc:00:70:01 ip=10.70.0.1/24 ip6=- vlan=0 state=up
+  link=B:uplink linkState=up delay=1000000000ns rate=10000000000bps loss=0 dup=0 jitter=0ns mtu=1500 ber=0 nicRate=0
+  queue=off sched=sp queues=0 queueDrops=0 ecnMarks=0
+  pfc=off pfcSent=0 pfcReceived=0 portDown=0 deviceDown=0
+port A:0 name=uplink mac=aa:bb:cc:00:70:01 ip=10.70.0.1/24 ip6=- vlan=0 state=up
+  link=B:uplink linkState=up delay=1000000000ns rate=10000000000bps loss=0 dup=0 jitter=0ns mtu=1500 ber=0 nicRate=0
+  queue=off sched=sp queues=0 queueDrops=0 ecnMarks=0
+  pfc=off pfcSent=0 pfcReceived=0 portDown=0 deviceDown=0
+group edge: A B
+group edge: A B
+group edge: A B
+lint: 0 errors, 0 warnings
+lint: ok

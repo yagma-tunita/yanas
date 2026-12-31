@@ -1,0 +1,18 @@
+crashed 2 device(s) at 0
+node A state=crashed crashes=1 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+node B state=up crashes=0 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+node C state=up crashes=0 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+node D state=crashed crashes=1 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+recovered 2 device(s) at 0 cold
+node A state=up crashes=1 boots=1 cold=1 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+node B state=up crashes=0 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+node C state=up crashes=0 boots=0 cold=0 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+node D state=up crashes=1 boots=1 cold=1 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+crashed 1 device(s) at 0
+node A state=crashed crashes=2 boots=1 cold=1 warm=0 lastCrash=0 lastBoot=0 downNs=0 crashDropFrames=0 crashDropBytes=0
+recovered 1 device(s) at 0 cold
+fault crash every at=0 target=@edge action=crash mode=cold recover=1s period=2s count=2
+node A state=up crashes=4 boots=4 cold=4 warm=0 lastCrash=4000000000 lastBoot=5000000000 downNs=2000000000 crashDropFrames=0 crashDropBytes=0
+node B state=up crashes=2 boots=2 cold=2 warm=0 lastCrash=4000000000 lastBoot=5000000000 downNs=2000000000 crashDropFrames=0 crashDropBytes=0
+node C state=up crashes=2 boots=2 cold=2 warm=0 lastCrash=4000000000 lastBoot=5000000000 downNs=2000000000 crashDropFrames=0 crashDropBytes=0
+node D state=up crashes=3 boots=3 cold=3 warm=0 lastCrash=4000000000 lastBoot=5000000000 downNs=2000000000 crashDropFrames=0 crashDropBytes=0

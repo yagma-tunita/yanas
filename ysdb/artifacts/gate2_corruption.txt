@@ -1,0 +1,11 @@
+﻿    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests\corruption_matrix.rs (target\debug\build\ysdb/8fe8eafd417a250f\out\corruption_matrix-8fe8eafd417a250f.exe)
+
+running 4 tests
+test log_reader_is_read_only_on_torn_tail ... ok
+test wal_corruption_matrix_reports_corrupt_never_panics ... ok
+test manifest_and_checkpoint_metadata_corruption_matrix ... ok
+test sst_corruption_matrix_reports_corrupt_never_panics ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+

@@ -1,0 +1,62 @@
+﻿=== crc32c-dispatch : cargo test --lib crc32c -- --nocapture ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running unittests src\lib.rs (target\debug\build\ysdb/37d58ec7bd5ff530\out\ysdb-37d58ec7bd5ff530.exe)
+
+running 4 tests
+test core::crc32c::tests::crc32c_extend_vectors ... ok
+test core::crc32c::tests::crc32c_vectors ... ok
+test core::crc32c::tests::table_entries ... ok
+test core::crc32c::dispatch_tests::hardware_dispatch_matches_scalar_for_all_lengths_and_alignment ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 2.24s
+
+
+=== hardening-tests : cargo test --test production_hardening -- --nocapture ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.80s
+     Running tests\production_hardening.rs (target\debug\build\ysdb/0d3a55e1e205f4a5\out\production_hardening-0d3a55e1e205f4a5.exe)
+
+running 23 tests
+test legacy_schema_decodes_as_legacy_key_encoding ... ok
+test raii_transaction_guard_rolls_back_on_drop_and_commits_explicitly ... ok
+test like_handles_large_inputs_and_edge_patterns ... ok
+test resource_limits_reject_writes_without_mutating_state ... ok
+test sql_savepoints_restore_state_indexes_and_release_correctly ... ok
+test sql_transaction_commit_rollback_indexes_and_ddl_guards ... ok
+test sql_signed_int_primary_keys_order_and_range_correctly ... ok
+test failed_transaction_commit_restores_memory_and_wal_length ... ok
+test recovery_info_and_deep_verify_check_log_meta_and_covered_segments ... ok
+test sql_inner_join_qualified_columns_filters_order_and_errors ... ok
+test covered_log_segment_meta_enables_skip_with_safe_fallback ... ok
+test startup_gc_removes_only_unreferenced_and_temp_sst_files ... ok
+test transaction_drop_before_commit_leaves_no_wal_trace ... ok
+test sql_alter_table_add_drop_columns_evolves_schema_and_persists ... ok
+test read_only_open_shares_lock_allows_reads_and_rejects_mutations ... ok
+test log_pruning_keeps_segments_needed_by_older_manifest_generation ... ok
+test topology_partitions_redundancy_cap_persistence_backup_and_corruption ... ok
+test automatic_log_retention_stays_bounded_without_losing_data ... ok
+test open_rejects_missing_manifest_and_incomplete_backup_markers_without_gc ... ok
+test two_generation_manifest_retains_old_ssts_for_fallback_then_collects ... ok
+test tiered_auto_compaction_preserves_current_snapshot_and_reopen_state ... ok
+test read_snapshot_stays_consistent_across_concurrent_writes_compaction_and_gc ... ok
+test background_compaction_installs_with_concurrent_flushes_and_drop_cleanup ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s
+
+
+=== cli-stats-gc : cargo test --test cli -- --nocapture ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.21s
+     Running tests\cli.rs (target\debug\build\ysdb/083477da3a8a0544\out\cli-083477da3a8a0544.exe)
+
+running 8 tests
+test cli_bench_reports_all_metrics ... ok
+test cli_repl_commands_and_default_database ... ok
+test cli_one_shot_sql_reports_errors ... ok
+test cli_serve_and_pull_roundtrip_with_token ... ok
+test cli_sql_transactions_commit_rollback_and_errors ... ok
+test cli_pull_partition_filter_and_error_paths ... ok
+test cli_backup_branch_sync_and_prune ... ok
+test cli_version_help_and_demo_check_logs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.57s
+
+

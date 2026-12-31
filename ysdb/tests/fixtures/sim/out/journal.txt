@@ -1,0 +1,7 @@
+# yanas-journal 1
+# sim 0.2.2
+0	run 5
+0	udp-flow A 10.61.0.2 5000 3 64 1
+0	run 5
+3000000368	udp-flow A 10.61.0.2 5000 2 64 1
+3000000368	run 5
