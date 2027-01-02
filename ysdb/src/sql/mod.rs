@@ -51,6 +51,7 @@ enum Literal {
     Float(f64),
     Text(String),
     Blob(Vec<u8>),
+    Null,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +63,8 @@ enum CmpOp {
     Gt,
     Ge,
     Like,
+    IsNull,
+    IsNotNull,
 }
 
 type Filter = Vec<Vec<Pred>>;
@@ -107,6 +110,8 @@ struct OrderSpec {
 enum JoinKind {
     Inner,
     Left,
+    Right,
+    Full,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +135,7 @@ struct SelectStmt {
     having: Vec<HavingCond>,
     order: Vec<OrderSpec>,
     limit: Option<u64>,
+    offset: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -195,7 +201,7 @@ pub(super) fn semantic(msg: impl Into<String>) -> Err {
 
 mod exec;
 mod parser;
-pub use exec::{execute, split_statements};
+pub use exec::{bind_params, execute, execute_params, split_statements};
 
 #[cfg(test)]
 mod tests;

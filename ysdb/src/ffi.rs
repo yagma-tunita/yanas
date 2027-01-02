@@ -5,6 +5,7 @@ use crate::core::db::{Database, Options};
 use crate::core::error::{Err, ErrCode};
 use crate::core::fs::StdFs;
 use crate::core::log::{ReplayMode, SyncMode};
+use crate::core::topology::Topology;
 use crate::sql::{ExecResult, SqlValue, execute, split_statements};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -450,6 +451,19 @@ pub extern "C" fn ysdb_delete(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn ysdb_sync(db: *mut YsdbDb) -> c_int {
+    if db.is_null() {
+        return ErrCode::InvalidArg as c_int;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe { &mut *db }.db.sync()));
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => set_error(db, &e),
+        Err(_) => ErrCode::Internal as c_int,
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn ysdb_flush(db: *mut YsdbDb) -> c_int {
     if db.is_null() {
         return ErrCode::InvalidArg as c_int;
@@ -642,6 +656,219 @@ pub extern "C" fn ysdb_verify(db: *mut YsdbDb, out: *mut ysdb_integrity) -> c_in
             }
             0
         }
+        Ok(Err(e)) => set_error(db, &e),
+        Err(_) => ErrCode::Internal as c_int,
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ysdb_set_topology_bytes(
+    db: *mut YsdbDb,
+    data: *const c_void,
+    len: usize,
+) -> c_int {
+    if db.is_null() {
+        return ErrCode::InvalidArg as c_int;
+    }
+    if data.is_null() || len == 0 {
+        return invalid_msg(db, "topology data is null or empty");
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, len) };
+    let topo = match Topology::decode(bytes) {
+        Ok(t) => t,
+        Err(e) => return set_error(db, &e),
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        unsafe { &mut *db }.db.set_topology(topo)
+    }));
+    match result {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => set_error(db, &e),
+        Err(_) => ErrCode::Internal as c_int,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ysdb_topology_get_bytes(
+    db: *mut YsdbDb,
+    out: *mut c_void,
+    inout_len: *mut usize,
+) -> c_int {
+    if db.is_null() || inout_len.is_null() {
+        return invalid_msg(db, "null pointer in ysdb_topology_get_bytes");
+    }
+    let handle = unsafe { &*db };
+    let Some(topo) = handle.db.topology() else {
+        return set_error(
+            db,
+            &Err::new(ErrCode::NotFound, "topology is not configured"),
+        );
+    };
+    let bytes = match topo.encode() {
+        Ok(b) => b,
+        Err(e) => return set_error(db, &e),
+    };
+    if out.is_null() {
+        unsafe {
+            *inout_len = bytes.len();
+        }
+        return 0;
+    }
+    let cap = unsafe { *inout_len };
+    if cap < bytes.len() {
+        unsafe {
+            *inout_len = bytes.len();
+        }
+        return ErrCode::Range as c_int;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, bytes.len());
+        *inout_len = bytes.len();
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ysdb_partition_for_key(
+    db: *mut YsdbDb,
+    key: *const c_void,
+    key_len: usize,
+    out_name: *mut c_char,
+    inout_len: *mut usize,
+    out_replicas: *mut u32,
+) -> c_int {
+    if db.is_null() || inout_len.is_null() {
+        return invalid_msg(db, "null pointer in ysdb_partition_for_key");
+    }
+    if key.is_null() && key_len > 0 {
+        return invalid_msg(db, "key is null");
+    }
+    let key_bytes: &[u8] = if key_len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(key as *const u8, key_len) }
+    };
+    let handle = unsafe { &*db };
+    let (part, effective) = match handle.db.partition_for_key(key_bytes) {
+        Ok(v) => v,
+        Err(e) => return set_error(db, &e),
+    };
+    let name = part.name.as_bytes();
+    let need = name.len() + 1;
+    if out_name.is_null() {
+        unsafe {
+            *inout_len = need;
+        }
+        return 0;
+    }
+    let cap = unsafe { *inout_len };
+    if cap < need {
+        unsafe {
+            *inout_len = need;
+        }
+        return ErrCode::Range as c_int;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(name.as_ptr(), out_name as *mut u8, name.len());
+        *out_name.add(name.len()) = 0;
+        *inout_len = need;
+        if !out_replicas.is_null() {
+            *out_replicas = effective;
+        }
+    }
+    0
+}
+#[repr(C)]
+pub struct ysdb_value {
+    pub kind: c_int,
+    pub int_val: i64,
+    pub float_val: f64,
+    pub text: *const c_char,
+    pub blob: *const c_void,
+    pub len: usize,
+}
+
+fn ffi_params_to_values(
+    db: *mut YsdbDb,
+    params: *const ysdb_value,
+    n: usize,
+) -> Result<Vec<SqlValue>, Err> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    if params.is_null() {
+        return Err(Err::new(ErrCode::InvalidArg, "params is null"));
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let p = unsafe { &*params.add(i) };
+        let v = match p.kind {
+            0 => SqlValue::Null,
+            1 => SqlValue::Int(p.int_val),
+            2 => {
+                if !p.float_val.is_finite() {
+                    return Err(Err::new(
+                        ErrCode::TypeMismatch,
+                        "non-finite FLOAT parameter",
+                    ));
+                }
+                SqlValue::Float(p.float_val)
+            }
+            3 => {
+                if p.text.is_null() {
+                    return Err(Err::new(ErrCode::InvalidArg, "TEXT parameter is null"));
+                }
+                let s = unsafe { CStr::from_ptr(p.text) }
+                    .to_str()
+                    .map_err(|_| Err::new(ErrCode::InvalidArg, "TEXT parameter is not utf-8"))?;
+                SqlValue::Text(s.to_string())
+            }
+            4 => {
+                if p.blob.is_null() && p.len > 0 {
+                    return Err(Err::new(ErrCode::InvalidArg, "BLOB parameter is null"));
+                }
+                let bytes = if p.len == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(p.blob as *const u8, p.len) }.to_vec()
+                };
+                SqlValue::Blob(bytes)
+            }
+            _ => {
+                let _ = db;
+                return Err(Err::new(ErrCode::InvalidArg, "unknown parameter kind"));
+            }
+        };
+        out.push(v);
+    }
+    Ok(out)
+}
+
+/// Execute a single SQL statement with positional `?` parameters. kind:
+/// 0=NULL, 1=INT (int_val), 2=FLOAT (float_val), 3=TEXT (NUL-terminated text),
+/// 4=BLOB (blob + len).
+#[unsafe(no_mangle)]
+pub extern "C" fn ysdb_exec_params(
+    db: *mut YsdbDb,
+    sql: *const c_char,
+    params: *const ysdb_value,
+    nparams: usize,
+) -> c_int {
+    if db.is_null() {
+        return ErrCode::InvalidArg as c_int;
+    }
+    let Some(sql) = c_str(sql) else {
+        return invalid_msg(db, "sql is null or not utf-8");
+    };
+    let values = match ffi_params_to_values(db, params, nparams) {
+        Ok(v) => v,
+        Err(e) => return set_error(db, &e),
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let handle = unsafe { &mut *db };
+        crate::sql::execute_params(&mut handle.db, sql, &values)
+    }));
+    match result {
+        Ok(Ok(_)) => 0,
         Ok(Err(e)) => set_error(db, &e),
         Err(_) => ErrCode::Internal as c_int,
     }
@@ -1535,6 +1762,157 @@ mod config_tests {
             0
         );
         assert!(!db.is_null());
+        ysdb_close(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod topology_ffi_tests {
+    use super::*;
+    use crate::core::topology::PartitionSpec;
+
+    #[test]
+    fn ffi_topology_bytes_and_partition_lookup() {
+        let dir = crate::core::fs::temp_test_dir("ffi_topo");
+        let path = dir.join("topo.yb");
+        let cpath = CString::new(path.to_str().unwrap()).unwrap();
+        let mut db: *mut YsdbDb = ptr::null_mut();
+        assert_eq!(ysdb_open(cpath.as_ptr(), &mut db), 0);
+        let mut need = 0usize;
+        assert_eq!(
+            ysdb_topology_get_bytes(db, ptr::null_mut(), &mut need),
+            ErrCode::NotFound as c_int
+        );
+        assert_eq!(
+            ysdb_set_topology_bytes(db, ptr::null(), 0),
+            ErrCode::InvalidArg as c_int
+        );
+        let bad = b"not a topology";
+        assert_eq!(
+            ysdb_set_topology_bytes(db, bad.as_ptr() as *const c_void, bad.len()),
+            ErrCode::Corrupt as c_int
+        );
+        let topo = Topology::new(
+            2,
+            vec![
+                PartitionSpec {
+                    name: "p0".into(),
+                    start_key: vec![],
+                    end_key: Some(b"m".to_vec()),
+                    replicas: 2,
+                },
+                PartitionSpec {
+                    name: "p1".into(),
+                    start_key: b"m".to_vec(),
+                    end_key: None,
+                    replicas: 1,
+                },
+            ],
+        )
+        .unwrap();
+        let bytes = topo.encode().unwrap();
+        assert_eq!(
+            ysdb_set_topology_bytes(db, bytes.as_ptr() as *const c_void, bytes.len()),
+            0
+        );
+        let mut qlen = 0usize;
+        assert_eq!(ysdb_topology_get_bytes(db, ptr::null_mut(), &mut qlen), 0);
+        assert_eq!(qlen, bytes.len());
+        let mut small = vec![0u8; 4];
+        let mut small_len = small.len();
+        assert_eq!(
+            ysdb_topology_get_bytes(db, small.as_mut_ptr() as *mut c_void, &mut small_len),
+            ErrCode::Range as c_int
+        );
+        assert_eq!(small_len, bytes.len());
+        let mut out = vec![0u8; bytes.len()];
+        let mut out_len = out.len();
+        assert_eq!(
+            ysdb_topology_get_bytes(db, out.as_mut_ptr() as *mut c_void, &mut out_len),
+            0
+        );
+        assert_eq!(out_len, bytes.len());
+        assert_eq!(out, bytes);
+
+        let key = b"apple";
+        let mut name_len = 0usize;
+        assert_eq!(
+            ysdb_partition_for_key(
+                db,
+                key.as_ptr() as *const c_void,
+                key.len(),
+                ptr::null_mut(),
+                &mut name_len,
+                ptr::null_mut()
+            ),
+            0
+        );
+        assert_eq!(name_len, 3);
+        let mut name = vec![0i8; 2];
+        let mut cap = name.len();
+        let mut reps = 0u32;
+        assert_eq!(
+            ysdb_partition_for_key(
+                db,
+                key.as_ptr() as *const c_void,
+                key.len(),
+                name.as_mut_ptr() as *mut c_char,
+                &mut cap,
+                &mut reps
+            ),
+            ErrCode::Range as c_int
+        );
+        assert_eq!(cap, 3);
+        let mut name = vec![0i8; 3];
+        let mut cap = name.len();
+        assert_eq!(
+            ysdb_partition_for_key(
+                db,
+                key.as_ptr() as *const c_void,
+                key.len(),
+                name.as_mut_ptr() as *mut c_char,
+                &mut cap,
+                &mut reps
+            ),
+            0
+        );
+        assert_eq!(cap, 3);
+        assert_eq!(
+            unsafe { CStr::from_ptr(name.as_ptr() as *const c_char) },
+            c"p0"
+        );
+        assert_eq!(reps, 2);
+        let middle = b"m1";
+        let mut name = vec![0i8; 8];
+        let mut cap = name.len();
+        assert_eq!(
+            ysdb_partition_for_key(
+                db,
+                middle.as_ptr() as *const c_void,
+                middle.len(),
+                name.as_mut_ptr() as *mut c_char,
+                &mut cap,
+                &mut reps
+            ),
+            0
+        );
+        assert_eq!(
+            unsafe { CStr::from_ptr(name.as_ptr() as *const c_char) },
+            c"p1"
+        );
+        assert_eq!(reps, 1);
+        assert_eq!(
+            ysdb_partition_for_key(
+                db,
+                ptr::null(),
+                1,
+                ptr::null_mut(),
+                &mut cap,
+                ptr::null_mut()
+            ),
+            ErrCode::InvalidArg as c_int
+        );
         ysdb_close(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

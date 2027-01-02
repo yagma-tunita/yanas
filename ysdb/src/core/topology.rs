@@ -19,6 +19,17 @@ pub struct Topology {
     pub partitions: Vec<PartitionSpec>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplicaAssignment {
+    pub index: usize,
+    pub partition: String,
+    pub start_key: Vec<u8>,
+    pub end_key: Option<Vec<u8>>,
+    pub effective_replicas: u32,
+    pub assigned: Vec<String>,
+    pub under_replicated: bool,
+}
+
 fn invalid(msg: impl Into<String>) -> Err {
     Err::new(ErrCode::InvalidArg, msg)
 }
@@ -122,6 +133,7 @@ impl Topology {
             .partitions
             .get(partition_idx)
             .ok_or_else(|| invalid("partition index out of range"))?;
+        validate_nodes(nodes)?;
         let want = p.replicas.min(self.redundancy_limit) as usize;
         let mut ranked: Vec<(u64, &str, &String)> = nodes
             .iter()
@@ -138,6 +150,26 @@ impl Topology {
     pub fn assign_replicas(&self, key: &[u8], nodes: &[String]) -> Result<Vec<String>, Err> {
         let idx = self.partition_index_for_key(key)?;
         self.assign_partition_replicas(idx, nodes)
+    }
+
+    pub fn replica_plan(&self, nodes: &[String]) -> Result<Vec<ReplicaAssignment>, Err> {
+        validate_nodes(nodes)?;
+        let mut out = Vec::with_capacity(self.partitions.len());
+        for (idx, p) in self.partitions.iter().enumerate() {
+            let effective = p.replicas.min(self.redundancy_limit);
+            let assigned = self.assign_partition_replicas(idx, nodes)?;
+            let under_replicated = assigned.len() < effective as usize;
+            out.push(ReplicaAssignment {
+                index: idx,
+                partition: p.name.clone(),
+                start_key: p.start_key.clone(),
+                end_key: p.end_key.clone(),
+                effective_replicas: effective,
+                assigned,
+                under_replicated,
+            });
+        }
+        Ok(out)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Err> {
@@ -212,6 +244,19 @@ impl Topology {
             .map_err(|_| corrupt("invalid topology metadata"))?;
         Ok(t)
     }
+}
+
+fn validate_nodes(nodes: &[String]) -> Result<(), Err> {
+    let mut seen = BTreeSet::new();
+    for n in nodes {
+        if n.is_empty() || n.len() > 255 {
+            return Err(invalid("replica node name must be 1..=255 bytes"));
+        }
+        if !seen.insert(n.as_str()) {
+            return Err(invalid(format!("duplicate replica node '{n}'")));
+        }
+    }
+    Ok(())
 }
 
 fn replica_rank(partition: &str, node: &str) -> u64 {

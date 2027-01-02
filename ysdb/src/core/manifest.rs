@@ -268,12 +268,12 @@ fn read_slot(file: &mut dyn FileOps, offset: u64) -> Result<Option<ManifestData>
 /// Load both manifest generations as `(older, newer)`. A single valid slot is
 /// returned as `(None, Some(slot))`. Both generations must be retained so a
 /// fallback after corruption of the newest slot still has its files and logs.
-pub fn load_manifest_generations(
+pub fn load_manifest_generations_status(
     fs: &dyn FileSystem,
     path: &Path,
-) -> Result<(Option<ManifestData>, Option<ManifestData>), Err> {
+) -> Result<(Option<ManifestData>, Option<ManifestData>, bool), Err> {
     if !fs.exists(path) {
-        return Ok((None, None));
+        return Ok((None, None, false));
     }
     let mut file = fs.open_read(path)?;
     let len = file.len()?;
@@ -285,21 +285,31 @@ pub fn load_manifest_generations(
     }
     let a = read_slot(&mut *file, 0)?;
     let b = read_slot(&mut *file, SLOT_BYTES as u64)?;
+    let corrupt = a.is_none() || (b.is_none() && len > SLOT_BYTES as u64);
     match (a, b) {
         (None, None) => Err(Err::new(
             ErrCode::Corrupt,
             "manifest slots are both invalid",
         )),
-        (Some(a), None) => Ok((None, Some(a))),
-        (None, Some(b)) => Ok((None, Some(b))),
+        (Some(a), None) => Ok((None, Some(a), corrupt)),
+        (None, Some(b)) => Ok((None, Some(b), corrupt)),
         (Some(a), Some(b)) => {
-            if a.generation >= b.generation {
-                Ok((Some(b), Some(a)))
+            let (older, newer) = if a.generation >= b.generation {
+                (Some(b), Some(a))
             } else {
-                Ok((Some(a), Some(b)))
-            }
+                (Some(a), Some(b))
+            };
+            Ok((older, newer, corrupt))
         }
     }
+}
+
+pub fn load_manifest_generations(
+    fs: &dyn FileSystem,
+    path: &Path,
+) -> Result<(Option<ManifestData>, Option<ManifestData>), Err> {
+    let (older, newer, _) = load_manifest_generations_status(fs, path)?;
+    Ok((older, newer))
 }
 
 pub fn load_manifest(fs: &dyn FileSystem, path: &Path) -> Result<Option<ManifestData>, Err> {

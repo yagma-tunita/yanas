@@ -7,7 +7,10 @@ use crate::core::log::{
     LogBatch, LogOp, MAX_RECORD_BYTES, ReplayMode, SyncMode, append_batch, decode_log_meta,
     encode_log_meta, encode_record, replay_file, replay_file_readonly,
 };
-use crate::core::manifest::{ManifestData, SstRef, load_manifest_generations, save_manifest};
+use crate::core::manifest::{
+    ManifestData, SstRef, load_manifest_generations, load_manifest_generations_status,
+    save_manifest,
+};
 use crate::core::memtable::MemTable;
 use crate::core::sstable::SsTable;
 use crate::core::topology::{PartitionSpec, Topology};
@@ -191,6 +194,16 @@ fn validate_header(bytes: &[u8]) -> Result<(), Err> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartitionExport {
+    pub partition: String,
+    pub ops: usize,
+    pub applied_ops: u64,
+    pub applied_seq: u64,
+    pub tables: usize,
+    pub sst_files: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecoveryInfo {
     pub log_segments: usize,
@@ -199,6 +212,8 @@ pub struct RecoveryInfo {
     pub replayed_batches: usize,
     pub truncated_tail_bytes: u64,
     pub max_replayed_seq: Option<u64>,
+    pub manifest_fallback: bool,
+    pub manifest_repaired: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,6 +359,15 @@ impl Database {
         clock: Box<dyn Clock>,
         options: Options,
     ) -> Result<Self, Err> {
+        Self::open_shared(path, Arc::from(fs), clock, options)
+    }
+
+    pub(super) fn open_shared(
+        path: impl AsRef<Path>,
+        fs: Arc<dyn FileSystem>,
+        clock: Box<dyn Clock>,
+        options: Options,
+    ) -> Result<Self, Err> {
         validate_options(&options)?;
         let path = path.as_ref().to_path_buf();
         let main_path = &path;
@@ -415,7 +439,8 @@ impl Database {
             )));
         }
 
-        let (older_generation, newer_generation) = load_manifest_generations(&*fs, &mpath)?;
+        let (older_generation, newer_generation, manifest_fallback) =
+            load_manifest_generations_status(&*fs, &mpath)?;
         let mut manifest = newer_generation
             .clone()
             .ok_or_else(|| corrupt(format!("database '{}' has no manifest", path.display())))?;
@@ -423,6 +448,14 @@ impl Database {
             (Some(a), Some(b)) => a.last_seq.min(b.last_seq),
             _ => manifest.last_seq,
         };
+        let mut recovery = RecoveryInfo {
+            manifest_fallback,
+            ..RecoveryInfo::default()
+        };
+        if manifest_fallback && !read_only && save_manifest(&*fs, &mpath, &mut manifest).is_ok() {
+            recovery.manifest_repaired = true;
+            let _ = sync_parent_dir(&*fs, &path);
+        }
         if manifest.next_file_id == 0 {
             manifest.next_file_id = 1;
         }
@@ -442,10 +475,7 @@ impl Database {
         let segments = log_segment_files(&*fs, &path)?;
         let mut batches = Vec::new();
         let mut max_seq = 0u64;
-        let mut recovery = RecoveryInfo {
-            log_segments: segments.len(),
-            ..RecoveryInfo::default()
-        };
+        recovery.log_segments = segments.len();
         for (idx, seg) in segments.iter().enumerate() {
             let is_active = idx + 1 == segments.len();
             if !is_active && let Some(meta) = read_log_meta(&*fs, seg) {
@@ -499,7 +529,7 @@ impl Database {
             .ok_or_else(|| corrupt("write sequence space exhausted"))?;
         let mut db = Self {
             path: path.clone(),
-            fs: Arc::from(fs),
+            fs,
             clock,
             options,
             catalog: loaded_catalog,
@@ -588,6 +618,14 @@ impl Database {
         Ok(())
     }
 
+    /// Force an fsync of the active WAL segment. Useful with
+    /// `SyncMode::Normal` to establish an explicit durability point before
+    /// acknowledging a batch; with `SyncMode::Full` every append already
+    /// synced. Not allowed on a read-only database.
+    pub fn sync(&mut self) -> Result<(), Err> {
+        self.ensure_writable("sync")?;
+        self.log.sync()
+    }
     pub fn topology(&self) -> Option<&Topology> {
         self.topology.as_ref()
     }
@@ -1876,6 +1914,11 @@ impl Database {
         }
         // Both durable manifest generations must remain usable for fallback.
         let mpath = manifest_path(&self.path);
+        if let Ok((_, _, corrupt_slot)) = load_manifest_generations_status(&*self.fs, &mpath)
+            && corrupt_slot
+        {
+            return Err(corrupt("manifest has an invalid durable slot"));
+        }
         if let Ok((older, newer)) = load_manifest_generations(&*self.fs, &mpath) {
             if let Some(old) = older {
                 self.verify_sst_refs(&old.catalog, &old.ssts)?;

@@ -52,21 +52,26 @@ publishing is deferred until after `yanas` 1.0. See
 - SQL subset: `CREATE TABLE [IF NOT EXISTS]` (types, `FAMILY`, `PRIMARY KEY`,
   `WITH (ttl = '30d', versions = n)`), `DROP TABLE [IF EXISTS]`, `INSERT`
   (optional column list), `SELECT` (`WHERE ... AND/OR`, `ORDER BY`, `LIMIT`,
-  `COUNT(*)/SUM/MIN/MAX`, `GROUP BY/HAVING`, `AS OF`, `AS KNOWN`, `HISTORY`),
+  `COUNT(*)/SUM/MIN/MAX`, `GROUP BY/HAVING`, `AS OF`, `AS KNOWN`, `HISTORY`,
+  `LIMIT n [OFFSET m]` / `OFFSET m`),
   `CREATE INDEX ... ON t(col)` / `DROP INDEX`, `UPDATE`,
-  `DELETE`, two-table `[INNER | LEFT [OUTER]] JOIN ... ON a.col = b.col` (qualified or
+  `DELETE`, two-table `[INNER | LEFT | RIGHT | FULL [OUTER]] JOIN ... ON a.col = b.col` (qualified or
   unambiguous unqualified columns), `CREATE/DROP SNAPSHOT`,
   `ALTER TABLE ADD/DROP COLUMN`, and explicit
   DML transactions (`BEGIN [TRANSACTION]` / `COMMIT [TRANSACTION]` /
   `ROLLBACK [TRANSACTION]`).
 - CLI: `ysdb <db.yb> -c "SQL"`, no-arg REPL on `ysdb.yb`, `ysdb demo [path]`,
-  `ysdb check <db.yb>`, `ysdb stats <db.yb>`, `ysdb gc <db.yb>`,
+  `ysdb check <db.yb>`, `ysdb recover <db.yb>` (writable recovery + slot
+  self-heal + deep verify), `ysdb restore <src> <dst>` (read-only source,
+  marker-safe copy + target verification), `ysdb stats <db.yb>`, `ysdb gc <db.yb>`,
   `ysdb flush <db.yb>`, `ysdb compact <db.yb>`, `ysdb topology <db.yb>`,
   `ysdb logs <db.yb>`, `ysdb backup <src.yb> <dst.yb>`,
   `ysdb branch <src.yb> <dst.yb> [at_seq]` (historical fork/branch),
   `ysdb sync <src.yb> <dst.yb> [target_seq]`,
   `ysdb serve <db.yb> <addr> [--token t]`,
   `ysdb pull <addr> <dst.yb> [--token t]`,
+  `ysdb export-partition <src.yb> <partition> <dst.yb>` (offline
+  partition-only log export preserving source seqs),
   `ysdb prune <db.yb> <before_seq>`, `ysdb bench [rows]`, `ysdb --version`.
   Multi-statement `-c` exits non-zero if any statement fails.
 - C ABI: [`include/ysdb.h`](include/ysdb.h) with `ysdb_open`, `ysdb_close`,
@@ -82,7 +87,9 @@ publishing is deferred until after `yanas` 1.0. See
   x86_64 SSE4.2 mixed-assembly fast path (hand-written x64 routine, runtime
   CPUID detection, scalar fallback; differential-tested for every length and
   alignment). POSIX builds fsync the parent directory after SST/log file
-  creation, rename and removal; SST range scans use a whole-file range skip
+  creation, rename and removal (Windows uses MoveFileExW with
+  REPLACE_EXISTING|WRITE_THROUGH for atomic write-through renames); SST range
+  scans use a whole-file range skip
   and binary search over the block index.
 - Industrial 1.0 verification gates: subprocess crash recovery (abort at WAL,
   flush, compaction and snapshot points), WAL/SST/Manifest/checkpoint
@@ -202,7 +209,7 @@ For a database path `<db>.yb`:
 - Single-process embedded engine; no distributed mode, consensus or Raft.
   Replication is log-shipping (`catch_up_from`, `ysdb serve`/`pull`) against a
   single writer; replicas are read-mostly mirrors with eventual catch-up.
-- SQL has no subquery; JOIN is limited to one two-table inner/left equi-join
+- SQL has no subquery; JOIN is limited to one two-table INNER/LEFT/RIGHT/FULL equi-join
   (`FROM a [INNER] JOIN b ON a.col = b.col`) with qualified/unambiguous
   column resolution, WHERE/ORDER BY/LIMIT, and rejects GROUP BY/HAVING,
   aggregates, HISTORY and self-joins. `ALTER TABLE ADD COLUMN` / `DROP COLUMN`
@@ -232,6 +239,11 @@ For a database path `<db>.yb`:
   value_column, bucket_us, dest_table, RollupAgg::{Sum,Avg,Min,Max,Count})`
   groups rows by `time / bucket_us` and writes `time` + `value` cells into the
   destination table. ANN vector indexes remain future work.
+- Parameter binding (Rust/SQL): `sql::bind_params(sql, &[SqlValue])` and
+  `sql::execute_params(db, sql, &[SqlValue])` safely substitute positional
+  `?` placeholders outside strings/comments with typed INT/FLOAT/TEXT/BLOB
+  literals (single quotes doubled, finite floats normalized, count checked;
+  NULL supported; non-finite FLOAT rejected); add `NULL` literal / `IS NULL` / `IS NOT NULL` predicates, INSERT NULL omits a cell, UPDATE col=NULL writes a tombstone (NULL comparisons are false).
 - Transactions: `begin_transaction()` / `commit_transaction()` /
   `rollback_transaction()` (SQL `BEGIN`/`COMMIT`/`ROLLBACK`) stage DML in
   memory with immediate read-your-writes visibility and rollback via saved
@@ -291,6 +303,8 @@ For a database path `<db>.yb`:
   bounded by
   `Options.max_changes` (default 100,000; 0 disables the cap); durable change
   history comes from retained log segments via `log_changes_since`.
+- `SyncMode::Normal` can be made durable explicitly with `Database::sync()` /
+  `ysdb_sync()`; `SyncMode::Full` fsyncs every WAL append.
 - `ysdb check` / `ysdb stats` / `ysdb logs` / `ysdb backup` source / `ysdb serve`
   open the source database read-only (shared lock, no GC, no WAL truncation,
   no lock-file creation for lock-less backups); `ysdb check` / `verify_integrity`
@@ -335,6 +349,17 @@ For a database path `<db>.yb`:
 ## License
 
 GNU General Public License v3.0 or later; see `LICENSE` and `COPYRIGHT`.
+
+
+
+
+
+
+
+
+
+
+
 
 
 

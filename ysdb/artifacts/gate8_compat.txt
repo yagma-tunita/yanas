@@ -1,101 +1,103 @@
 ﻿=== cargo fmt --check ===
 
 === cargo clippy --all-targets -- -D warnings ===
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.73s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
 
 === cargo test --all-targets ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.60s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
      Running unittests src\lib.rs (target\debug\build\ysdb/37d58ec7bd5ff530\out\ysdb-37d58ec7bd5ff530.exe)
 
-running 80 tests
-test core::catalog::tests::schema_roundtrip ... ok
+running 82 tests
 test core::catalog::tests::schema_decode_rejects_bad_data ... ok
+test core::catalog::tests::schema_roundtrip ... ok
 test core::crc32c::tests::crc32c_vectors ... ok
 test core::crc32c::tests::table_entries ... ok
-test core::db::tests::changes_since_is_bounded_by_max_changes ... ok
-test core::db::tests::families_scan_changes_and_cas ... ok
-test core::db::tests::drop_table_clears_secondary_index_entries ... ok
-test core::db::tests::compaction_pins_snapshots_and_drops_expired_ttl ... ok
-test core::db::tests::flush_sst_reopen_and_compaction ... ok
-test core::db::tests::put_get_versions_and_reopen ... ok
 test core::crc32c::tests::crc32c_extend_vectors ... ok
-test core::db::tests::drop_table_after_flush_with_unflushed_rows_reopens_cleanly ... ok
-test core::db::tests::apply_log_bytes_is_incremental_and_backup_roundtrips ... ok
-test core::db::tests::prune_logs_before_removes_only_old_segments ... ok
+test core::db::tests::drop_table_clears_secondary_index_entries ... ok
 test core::db::tests::auto_flush_threshold_rotates_log ... ok
+test core::db::tests::put_get_versions_and_reopen ... ok
+test core::db::tests::prune_logs_before_removes_only_old_segments ... ok
+test core::db::tests::changes_since_is_bounded_by_max_changes ... ok
+test core::db::tests::drop_table_after_flush_with_unflushed_rows_reopens_cleanly ... ok
+test core::db::tests::families_scan_changes_and_cas ... ok
+test core::db::tests::secondary_index_persists_and_updates ... ok
 test core::db::tests::concurrent_readers_can_share ... ok
-test core::fs::tests::exclusive_lock_is_exclusive ... ok
-test core::error::tests::from_io_error ... ok
-test core::fs::tests::fault_injection_fails_writes_and_sync ... ok
-test core::error::tests::display_with_and_without_detail ... ok
-test core::db::tests::second_open_reports_busy_while_locked ... ok
-test core::db::tests::ttl_and_as_of_ttl ... ok
-test core::keys::tests::byte_order_matches_logical_order ... ok
-test core::keys::tests::cell_range_bounds_versions ... ok
+test core::db::tests::rollup_aggregates_into_buckets ... ok
+test core::db::tests::compaction_pins_snapshots_and_drops_expired_ttl ... ok
+test core::db::tests::scan_resolves_as_of_and_known_across_memtable_and_sst ... ok
 test core::db::tests::branch_from_history_diverges_independently ... ok
+test core::db::tests::apply_log_bytes_is_incremental_and_backup_roundtrips ... ok
+test core::db::tests::flush_sst_reopen_and_compaction ... ok
+test core::db::tests::vector_search_cosine_ranking ... ok
+test core::error::tests::from_io_error ... ok
+test core::db::tests::ttl_and_as_of_ttl ... ok
+test core::fs::tests::create_new_and_rename_and_remove ... ok
+test core::fs::rename_tests::rename_replace_overwrites_and_reports_missing_source ... ok
+test core::fs::tests::exclusive_lock_is_exclusive ... ok
+test core::fs::tests::fault_injection_short_write ... ok
+test core::fs::tests::fault_injection_fails_writes_and_sync ... ok
+test core::db::tests::replica_catches_up_from_persistent_logs ... ok
+test core::error::tests::display_with_and_without_detail ... ok
+test core::keys::tests::cell_range_bounds_versions ... ok
 test core::keys::tests::encode_design_example ... ok
-test core::keys::tests::decode_rejects_corrupt ... ok
 test core::keys::tests::ranges_bound_row_and_prefix ... ok
 test core::keys::tests::roundtrip_escapes ... ok
-test core::db::tests::scan_resolves_as_of_and_known_across_memtable_and_sst ... ok
-test core::db::tests::vector_search_cosine_ranking ... ok
-test core::fs::tests::fault_injection_short_write ... ok
-test core::db::tests::secondary_index_persists_and_updates ... ok
-test core::fs::tests::create_new_and_rename_and_remove ... ok
-test core::fs::tests::write_read_append_truncate ... ok
-test core::db::tests::unflushed_wal_survives_torn_tail_and_corrupt_sst_detected ... ok
-test core::db::tests::replica_catches_up_from_persistent_logs ... ok
+test core::keys::tests::decode_rejects_corrupt ... ok
 test core::log::compression_tests::compressible_wal_record_roundtrip_and_stream_mode ... ok
+test core::keys::tests::deterministic_fuzz_key_codec_roundtrip_and_order ... ok
+test core::db::tests::unflushed_wal_survives_torn_tail_and_corrupt_sst_detected ... ok
+test core::log::tests::record_roundtrip ... ok
+test core::fs::tests::write_read_append_truncate ... ok
+test core::keys::tests::byte_order_matches_logical_order ... ok
+test core::db::tests::second_open_reports_busy_while_locked ... ok
+test core::sstable::compression_tests::lz_roundtrip_patterns_random_and_corrupt_inputs ... ok
 test core::log::tests::append_replay_and_torn_tail ... ok
 test core::log::tests::corrupt_middle_record_and_bad_type ... ok
-test core::log::tests::record_roundtrip ... ok
-test core::keys::tests::deterministic_fuzz_key_codec_roundtrip_and_order ... ok
-test core::sstable::tests::bloom_filter_behavior ... ok
 test core::memtable::tests::version_chain_is_sorted_even_with_out_of_order_ts ... ok
-test core::sstable::tests::deterministic_fuzz_sst_block_decode_no_panic ... ok
-test core::db::tests::rollup_aggregates_into_buckets ... ok
-test core::sstable::tests::write_open_get_scan ... ok
+test core::sstable::tests::bloom_filter_behavior ... ok
 test core::db::tests::verify_integrity_catches_sst_block_corruption ... ok
-test core::sstable::tests::empty_table_roundtrip ... ok
-test core::manifest::tests::dual_slot_roundtrip_and_pick_latest ... ok
-test core::db::tests::randomized_kv_differential_against_reference ... ok
-test core::sstable::tests::corruption_is_reported ... ok
-test ffi::config_tests::ffi_open_with_config_roundtrip_and_validation ... ok
-test ffi::tests::ffi_every_function_and_error_path ... ok
 test ffi::tests::header_matches_exported_surface ... ok
-test ffi::tests::ffi_open_exec_query_close ... ok
-test core::sstable::tests::deterministic_differential_random_sst_against_btreemap ... ok
-test core::sstable::compression_tests::lz_roundtrip_patterns_random_and_corrupt_inputs ... ok
-test sql::tests::as_of_and_errors ... ok
+test core::sstable::tests::deterministic_fuzz_sst_block_decode_no_panic ... ok
+test core::sstable::tests::corruption_is_reported ... ok
 test ffi::tests::ffi_version_get_and_errors ... ok
-test sql::tests::sql_predicates_like_in_between_or_and_nulls ... ok
+test core::manifest::tests::dual_slot_roundtrip_and_pick_latest ... ok
+test ffi::topology_ffi_tests::ffi_topology_bytes_and_partition_lookup ... ok
 test ffi::tests::ffi_prepare_step_columns ... ok
-test sql::tests::create_insert_select_where_order_limit ... ok
-test sql::tests::sql_aggregates_group_having_min_max_and_empty ... ok
-test ffi::tx_stats_tests::ffi_transactions_stats_verify_and_null_paths ... ok
-test sql::tests::deterministic_fuzz_sql_parser_and_executor_never_panic ... ok
-test sql::tests::sql_temporal_snapshot_history_errors_and_ttl ... ok
-test sql::tests::sql_ddl_if_exists_snapshots_and_errors ... ok
-test core::db::tests::deterministic_fuzz_index_maintenance_differential ... ok
-test sql::tests::insert_arity_errors_do_not_panic ... ok
-test sql::tests::historical_query_ignores_current_value_index ... ok
-test sql::tests::group_by_having_order_and_index_queries ... ok
-test sql::tests::sql_types_escapes_update_delete_and_clauses ... ok
-test sql::tests::statement_splitting_handles_comments_and_timestamps ... ok
+test core::sstable::tests::empty_table_roundtrip ... ok
 test core::sstable::compression_tests::repetitive_sst_uses_compressed_data_blocks ... ok
-test core::db::tests::deterministic_fuzz_ttl_snapshot_compaction_visibility ... ok
+test ffi::tx_stats_tests::ffi_transactions_stats_verify_and_null_paths ... ok
+test sql::tests::create_insert_select_where_order_limit ... ok
+test sql::tests::as_of_and_errors ... ok
+test core::sstable::tests::write_open_get_scan ... ok
+test sql::tests::historical_query_ignores_current_value_index ... ok
+test sql::tests::insert_arity_errors_do_not_panic ... ok
+test sql::tests::group_by_having_order_and_index_queries ... ok
+test ffi::tests::ffi_open_exec_query_close ... ok
+test sql::tests::deterministic_fuzz_sql_parser_and_executor_never_panic ... ok
+test sql::tests::sql_aggregates_group_having_min_max_and_empty ... ok
+test sql::tests::sql_predicates_like_in_between_or_and_nulls ... ok
+test ffi::tests::ffi_every_function_and_error_path ... ok
+test sql::tests::sql_types_escapes_update_delete_and_clauses ... ok
+test core::db::tests::randomized_kv_differential_against_reference ... ok
+test ffi::config_tests::ffi_open_with_config_roundtrip_and_validation ... ok
+test sql::tests::sql_ddl_if_exists_snapshots_and_errors ... ok
+test sql::tests::statement_splitting_handles_comments_and_timestamps ... ok
+test sql::tests::sql_temporal_snapshot_history_errors_and_ttl ... ok
+test core::sstable::tests::deterministic_differential_random_sst_against_btreemap ... ok
 test core::crc32c::dispatch_tests::hardware_dispatch_matches_scalar_for_all_lengths_and_alignment ... ok
+test core::db::tests::deterministic_fuzz_index_maintenance_differential ... ok
 test core::sstable::tests::deterministic_fuzz_sst_corruption_never_panics ... ok
+test core::db::tests::deterministic_fuzz_ttl_snapshot_compaction_visibility ... ok
 test core::log::tests::deterministic_fuzz_log_roundtrip_and_decode_no_panic ... ok
 test core::db::tests::memory_structures_stay_bounded_by_options_and_auto_compaction ... ok
 
-test result: ok. 80 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.73s
+test result: ok. 82 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.42s
 
      Running unittests src\main.rs (target\debug\build\ysdb/e58575f76a2f51a9\out\ysdb-e58575f76a2f51a9.exe)
 
 running 0 tests
 
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
      Running unittests src\bin\ysdb_crash_child.rs (target\debug\build\ysdb/83d0d90690923b88\out\ysdb_crash_child-83d0d90690923b88.exe)
 
@@ -105,33 +107,34 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
      Running tests\cli.rs (target\debug\build\ysdb/083477da3a8a0544\out\cli-083477da3a8a0544.exe)
 
-running 8 tests
+running 9 tests
 test cli_bench_reports_all_metrics ... ok
 test cli_one_shot_sql_reports_errors ... ok
 test cli_repl_commands_and_default_database ... ok
 test cli_serve_and_pull_roundtrip_with_token ... ok
+test cli_recover_heals_manifest_and_restore_verifies_copy ... ok
 test cli_sql_transactions_commit_rollback_and_errors ... ok
-test cli_pull_partition_filter_and_error_paths ... ok
-test cli_backup_branch_sync_and_prune ... ok
 test cli_version_help_and_demo_check_logs ... ok
+test cli_backup_branch_sync_and_prune ... ok
+test cli_pull_partition_filter_and_error_paths ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.95s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
 
      Running tests\compatibility.rs (target\debug\build\ysdb/eeaa06b9d4e60d05\out\compatibility-eeaa06b9d4e60d05.exe)
 
 running 3 tests
-test c_header_error_codes_are_abi_stable ... ok
 test version_strings_match_version_file ... ok
+test c_header_error_codes_are_abi_stable ... ok
 test on_disk_formats_match_documented_versions ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
 
      Running tests\concurrency_stress.rs (target\debug\build\ysdb/42802090df5d4e95\out\concurrency_stress-42802090df5d4e95.exe)
 
 running 1 test
 test concurrent_readers_with_writer_flush_and_compaction ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.41s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
 
      Running tests\corruption_matrix.rs (target\debug\build\ysdb/8fe8eafd417a250f\out\corruption_matrix-8fe8eafd417a250f.exe)
 
@@ -141,55 +144,64 @@ test wal_corruption_matrix_reports_corrupt_never_panics ... ok
 test manifest_and_checkpoint_metadata_corruption_matrix ... ok
 test sst_corruption_matrix_reports_corrupt_never_panics ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
 
      Running tests\crash_recovery.rs (target\debug\build\ysdb/53bca44c098f23a7\out\crash_recovery-53bca44c098f23a7.exe)
 
-running 6 tests
+running 9 tests
+test child_abort_during_background_compaction_recovers_and_cleans_bg ... ok
+test child_abort_mid_wal_append_truncates_only_tail ... ok
+test child_abort_during_snapshot_manifest_write_keeps_database_usable ... ok
 test child_abort_during_compaction_preserves_versions_and_snapshot ... ok
 test child_abort_at_every_flush_stage_recovers_committed_wal ... ok
-test child_abort_after_flush_and_unflushed_write_recovers_both ... ok
-test child_abort_during_snapshot_manifest_write_keeps_database_usable ... ok
+test child_abort_mid_transaction_commit_records_are_discarded ... ok
 test child_abort_after_wal_commit_recovers_all_rows ... ok
-test child_abort_mid_wal_append_truncates_only_tail ... ok
+test child_abort_after_flush_and_unflushed_write_recovers_both ... ok
+test child_abort_during_manifest_heal_keeps_fallback_and_repairs_on_reopen ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.52s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.96s
 
      Running tests\production_hardening.rs (target\debug\build\ysdb/0d3a55e1e205f4a5\out\production_hardening-0d3a55e1e205f4a5.exe)
 
-running 23 tests
+running 29 tests
 test legacy_schema_decodes_as_legacy_key_encoding ... ok
 test failed_transaction_commit_restores_memory_and_wal_length ... ok
-test like_handles_large_inputs_and_edge_patterns ... ok
 test raii_transaction_guard_rolls_back_on_drop_and_commits_explicitly ... ok
+test sql_limit_offset_applies_after_order_group_and_aggregate ... ok
+test like_handles_large_inputs_and_edge_patterns ... ok
+test explicit_sync_forces_normal_mode_wal_fsync_and_rejects_read_only ... ok
 test sql_inner_join_qualified_columns_filters_order_and_errors ... ok
+test sql_null_literal_is_null_and_update_to_null ... ok
+test sql_bound_parameters_are_typed_quoted_and_counted ... ok
 test resource_limits_reject_writes_without_mutating_state ... ok
-test sql_savepoints_restore_state_indexes_and_release_correctly ... ok
+test sql_signed_int_primary_keys_order_and_range_correctly ... ok
 test sql_alter_table_add_drop_columns_evolves_schema_and_persists ... ok
+test sql_savepoints_restore_state_indexes_and_release_correctly ... ok
+test sql_transaction_commit_rollback_indexes_and_ddl_guards ... ok
+test manifest_slot_fallback_is_reported_verified_readonly_and_repaired_writable ... ok
 test log_pruning_keeps_segments_needed_by_older_manifest_generation ... ok
 test recovery_info_and_deep_verify_check_log_meta_and_covered_segments ... ok
-test covered_log_segment_meta_enables_skip_with_safe_fallback ... ok
+test startup_gc_removes_only_unreferenced_and_temp_sst_files ... ok
 test transaction_drop_before_commit_leaves_no_wal_trace ... ok
-test sql_transaction_commit_rollback_indexes_and_ddl_guards ... ok
-test sql_signed_int_primary_keys_order_and_range_correctly ... ok
+test covered_log_segment_meta_enables_skip_with_safe_fallback ... ok
+test rust_export_partition_api_filters_and_reports ... ok
 test read_only_open_shares_lock_allows_reads_and_rejects_mutations ... ok
+test automatic_log_retention_stays_bounded_without_losing_data ... ok
 test open_rejects_missing_manifest_and_incomplete_backup_markers_without_gc ... ok
 test topology_partitions_redundancy_cap_persistence_backup_and_corruption ... ok
-test startup_gc_removes_only_unreferenced_and_temp_sst_files ... ok
-test automatic_log_retention_stays_bounded_without_losing_data ... ok
 test two_generation_manifest_retains_old_ssts_for_fallback_then_collects ... ok
 test tiered_auto_compaction_preserves_current_snapshot_and_reopen_state ... ok
 test read_snapshot_stays_consistent_across_concurrent_writes_compaction_and_gc ... ok
 test background_compaction_installs_with_concurrent_flushes_and_drop_cleanup ... ok
 
-test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
 
      Running tests\sim_joint.rs (target\debug\build\ysdb/50e97aa014f5f58f\out\sim_joint-50e97aa014f5f58f.exe)
 
 running 1 test
 test joint_verification_with_sim_outputs ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
 
      Running unittests examples\rust_demo.rs (target\debug\build\ysdb/c43364f87f26bd7d\out\rust_demo-c43364f87f26bd7d.exe)
 
@@ -199,15 +211,15 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 
 === cargo test --test compatibility -- --nocapture ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
      Running tests\compatibility.rs (target\debug\build\ysdb/eeaa06b9d4e60d05\out\compatibility-eeaa06b9d4e60d05.exe)
 
 running 3 tests
-test c_header_error_codes_are_abi_stable ... ok
 test version_strings_match_version_file ... ok
+test c_header_error_codes_are_abi_stable ... ok
 test on_disk_formats_match_documented_versions ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
 
 
 === cargo build --release ===
@@ -216,5 +228,5 @@ warning: output filename collision at D:\yanas\ysdb\target\release\ysdb.pdb
   = note: the bin target `ysdb` in package `ysdb v1.0.0 (D:\yanas\ysdb)` has the same output filename as the lib target `ysdb` in package `ysdb v1.0.0 (D:\yanas\ysdb)`
   = note: this may become a hard error in the future; see <https://github.com/rust-lang/cargo/issues/6313>
   = help: consider changing their names to be unique or compiling them separately
-    Finished `release` profile [optimized] target(s) in 0.34s
+    Finished `release` profile [optimized] target(s) in 0.07s
 

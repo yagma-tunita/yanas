@@ -1,9 +1,9 @@
-﻿ysdb bench rows=5000 write=1.8098082s read=5.4682ms found=5000 scan=4.0589ms scan_rows=5000 flush=31.4822ms read_sst=50.9902ms found_sst=5000 scan_sst=6.0771ms scan_sst_rows=5000 extra=1000 write_extra=340.1886ms compact=31.8448ms sst_files=1 sst_bytes=186457 log_bytes=455055 memtable_entries=0 changes=6000 recovery=177.9427ms recovered=6000 peak_alloc_bytes=5298035 current_alloc_bytes=125464 ok=true
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+﻿ysdb bench rows=5000 write=1.6717468s read=11.3017ms found=5000 scan=5.0402ms scan_rows=5000 flush=57.1081ms read_sst=48.6203ms found_sst=5000 scan_sst=5.0464ms scan_sst_rows=5000 extra=1000 write_extra=355.4696ms compact=74.0289ms sst_files=1 sst_bytes=186666 log_bytes=455071 memtable_entries=0 changes=6000 recovery=78.4641ms recovered=6000 peak_alloc_bytes=5297276 current_alloc_bytes=125468 ok=true
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
      Running unittests src\lib.rs (target\debug\build\ysdb/37d58ec7bd5ff530\out\ysdb-37d58ec7bd5ff530.exe)
 
 running 1 test
 test core::db::tests::memory_structures_stay_bounded_by_options_and_auto_compaction ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 79 filtered out; finished in 5.31s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 2.49s
 

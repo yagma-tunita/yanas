@@ -10,6 +10,7 @@ use ysdb::core::fs::{FileOps, FileSystem, StdFs};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     SstWritePartial,
+    BgWritePartial,
     SstSync,
     SstRenameBefore,
     SstRenameAfter,
@@ -102,6 +103,11 @@ impl FileOps for CrashFile {
     fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), Err> {
         let p = path_text(&self.path);
         if p.contains(".sst.") && p.contains(".tmp") && self.matched(Action::SstWritePartial) {
+            let n = (data.len() / 2).max(1).min(data.len());
+            let _ = self.inner.write_at(offset, &data[..n]);
+            std::process::abort();
+        }
+        if p.contains(".sst.") && p.contains(".bg") && self.matched(Action::BgWritePartial) {
             let n = (data.len() / 2).max(1).min(data.len());
             let _ = self.inner.write_at(offset, &data[..n]);
             std::process::abort();
@@ -213,16 +219,15 @@ impl FileSystem for CrashFs {
     }
 }
 
-fn open_crash(path: &Path) -> (Database, Handle) {
+fn open_crash_with(path: &Path, options: Options) -> (Database, Handle) {
     let (fs, handle) = CrashFs::new();
-    let db = Database::open_with(
-        path,
-        Box::new(fs),
-        Box::new(SystemClock),
-        Options::default(),
-    )
-    .expect("open crash db");
+    let db = Database::open_with(path, Box::new(fs), Box::new(SystemClock), options)
+        .expect("open crash db");
     (db, handle)
+}
+
+fn open_crash(path: &Path) -> (Database, Handle) {
+    open_crash_with(path, Options::default())
 }
 
 fn seed_table(db: &mut Database, rows: usize) {
@@ -318,6 +323,54 @@ fn main() {
             db.flush().expect("flush");
             handle.arm(Action::ManifestWritePartial);
             let _ = db.create_snapshot("s1");
+        }
+        "bg_compaction_write" => {
+            let options = Options {
+                auto_flush_entries: 0,
+                compaction_fanout: 2,
+                ..Options::default()
+            };
+            let (mut db, handle) = open_crash_with(&path, options);
+            db.create_table(TableSchema::simple("t")).expect("create");
+            for i in 0..20 {
+                let key = format!("r{i:02}");
+                db.put("t", key.as_bytes(), "cf_default", b"c", b"first")
+                    .expect("put first");
+            }
+            db.flush().expect("flush first");
+            handle.arm(Action::BgWritePartial);
+            for i in 20..40 {
+                let key = format!("r{i:02}");
+                db.put("t", key.as_bytes(), "cf_default", b"c", b"second")
+                    .expect("put second");
+            }
+            db.flush().expect("flush second");
+            // The worker thread aborts the process while writing the .bg file.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        "tx_commit_partial" => {
+            let (mut db, handle) = open_crash(&path);
+            db.create_table(TableSchema::simple("t")).expect("create");
+            db.put("t", b"base", "cf_default", b"c", b"committed")
+                .expect("base");
+            db.flush().expect("flush base");
+            handle.arm(Action::AppendPartial);
+            db.begin_transaction().expect("begin");
+            db.put("t", b"tx", "cf_default", b"c", b"uncommitted")
+                .expect("tx put");
+            let _ = db.commit_transaction();
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        "manifest_heal_write" => {
+            let (fs, handle) = CrashFs::new();
+            handle.arm(Action::ManifestWritePartial);
+            let _ = Database::open_with(
+                &path,
+                Box::new(fs),
+                Box::new(SystemClock),
+                Options::default(),
+            );
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
         other => {
             eprintln!("unknown crash scenario: {other}");

@@ -373,6 +373,99 @@ impl Database {
         }
         self.apply_stream_batches(batches, target_seq, false)
     }
+
+    /// Export all log records for one topology partition (catalog records plus
+    /// matching row-key data records, preserving original source seqs) into a
+    /// fresh database at `target_base`, flush and deep-verify the target.
+    pub fn export_partition_to(
+        &self,
+        partition_name: &str,
+        target_base: &Path,
+    ) -> Result<PartitionExport, Err> {
+        let Some(topo) = self.topology.as_ref() else {
+            return Err(Err::new(ErrCode::NotFound, "topology is not configured"));
+        };
+        let Some(part) = topo.partitions.iter().find(|p| p.name == partition_name) else {
+            return Err(not_found(format!("partition '{partition_name}' not found")));
+        };
+        if self.fs.exists(target_base) {
+            return Err(Err::new(ErrCode::Exists, "export target already exists"));
+        }
+        let start = part.start_key.clone();
+        let end = part.end_key.clone();
+        let mut bytes = Vec::new();
+        let mut ops = 0usize;
+        for seg in self.log_segments()? {
+            let mut f = self.fs.open_read(&seg)?;
+            let (batches, _) = replay_file_readonly(&mut *f, ReplayMode::Lenient)?;
+            for batch in batches {
+                for (i, op) in batch.ops.iter().enumerate() {
+                    let seq = batch.seq_first + i as u64;
+                    let include = match op {
+                        LogOp::CreateTable { .. } | LogOp::DropTable { .. } => true,
+                        LogOp::Put { row_key, .. } | LogOp::Delete { row_key, .. } => {
+                            row_key.as_slice() >= start.as_slice()
+                                && end.as_deref().is_none_or(|e| row_key.as_slice() < e)
+                        }
+                    };
+                    if !include {
+                        continue;
+                    }
+                    let rec = encode_record(&LogBatch {
+                        seq_first: seq,
+                        ops: vec![op.clone()],
+                    })?;
+                    bytes.extend_from_slice(&rec);
+                    ops += 1;
+                }
+            }
+        }
+        let options = Options {
+            sync_mode: self.options.sync_mode,
+            ..Options::default()
+        };
+        let result = (|| -> Result<PartitionExport, Err> {
+            let mut dst = Self::open_shared(
+                target_base,
+                self.fs.clone(),
+                Box::new(crate::core::clock::SystemClock),
+                options,
+            )?;
+            let applied_ops = dst.apply_filtered_log_bytes(&bytes)?;
+            dst.flush()?;
+            let rep = dst.verify_integrity()?;
+            Ok(PartitionExport {
+                partition: partition_name.to_string(),
+                ops,
+                applied_ops,
+                applied_seq: rep.applied_seq,
+                tables: rep.tables,
+                sst_files: rep.sst_files,
+            })
+        })();
+        if result.is_err() {
+            cleanup_target_prefix(&*self.fs, target_base);
+        }
+        result
+    }
+}
+
+fn cleanup_target_prefix(fs: &dyn FileSystem, base: &Path) {
+    let Some(fname) = base.file_name().map(|s| s.to_string_lossy().into_owned()) else {
+        return;
+    };
+    let parent = base
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let prefix = format!("{fname}.");
+    if let Ok(entries) = fs.list_dir(parent) {
+        for name in entries {
+            if name == fname || name.starts_with(&prefix) {
+                let _ = fs.remove_file(&parent.join(name));
+            }
+        }
+    }
 }
 
 fn cleanup_database_files(base: &Path) {

@@ -1,8 +1,8 @@
-﻿    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.64s
+﻿    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
      Running tests\concurrency_stress.rs (target\debug\build\ysdb/42802090df5d4e95\out\concurrency_stress-42802090df5d4e95.exe)
 
 running 1 test
 test concurrent_readers_with_writer_flush_and_compaction ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
 

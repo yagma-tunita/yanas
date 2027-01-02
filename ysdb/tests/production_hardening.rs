@@ -8,7 +8,7 @@ use ysdb::core::error::ErrCode;
 use ysdb::core::fs::{FaultFs, FaultPlan, StdFs, temp_test_dir};
 use ysdb::core::topology::{PartitionSpec, Topology};
 use ysdb::core::types::WriteOp;
-use ysdb::sql::{ExecResult, SqlValue, execute};
+use ysdb::sql::{ExecResult, SqlValue, bind_params, execute, execute_params};
 
 fn int_pk(v: i64) -> Vec<u8> {
     ((v as u64) ^ (1u64 << 63)).to_be_bytes().to_vec()
@@ -1650,6 +1650,35 @@ fn sql_inner_join_qualified_columns_filters_order_and_errors() {
             vec![SqlValue::Text("dan".into()), SqlValue::Text("eng".into())],
         ]
     );
+    let right_rows = sql_rows(
+        &mut db,
+        "SELECT users.name, depts.dname FROM users RIGHT JOIN depts \
+         ON users.dept_id = depts.id ORDER BY users.name, depts.dname",
+    );
+    assert_eq!(
+        right_rows,
+        vec![
+            vec![SqlValue::Null, SqlValue::Text("empty".into())],
+            vec![SqlValue::Text("alice".into()), SqlValue::Text("eng".into())],
+            vec![SqlValue::Text("bob".into()), SqlValue::Text("ops".into())],
+            vec![SqlValue::Text("dan".into()), SqlValue::Text("eng".into())],
+        ]
+    );
+    let full_rows = sql_rows(
+        &mut db,
+        "SELECT users.name, depts.dname FROM users FULL OUTER JOIN depts \
+         ON users.dept_id = depts.id ORDER BY users.name, depts.dname",
+    );
+    assert_eq!(
+        full_rows,
+        vec![
+            vec![SqlValue::Null, SqlValue::Text("empty".into())],
+            vec![SqlValue::Text("alice".into()), SqlValue::Text("eng".into())],
+            vec![SqlValue::Text("bob".into()), SqlValue::Text("ops".into())],
+            vec![SqlValue::Text("cara".into()), SqlValue::Null],
+            vec![SqlValue::Text("dan".into()), SqlValue::Text("eng".into())],
+        ]
+    );
     let left_filtered = sql_rows(
         &mut db,
         "SELECT users.name FROM users LEFT OUTER JOIN depts \
@@ -1764,6 +1793,30 @@ fn topology_partitions_redundancy_cap_persistence_backup_and_corruption() {
     assert_eq!(r0, topo.assign_replicas(b"apple", &nodes).unwrap());
     assert_eq!(topo.assign_replicas(b"mid", &nodes).unwrap().len(), 1);
     assert_eq!(topo.assign_replicas(b"z", &nodes[..1]).unwrap().len(), 1);
+    let plan = topo.replica_plan(&nodes).unwrap();
+    assert_eq!(plan.len(), 3);
+    assert_eq!(plan[0].assigned.len(), 2);
+    assert!(!plan[0].under_replicated);
+    assert_eq!(plan[1].assigned.len(), 1);
+    assert_eq!(plan[2].assigned.len(), 2);
+    assert_eq!(plan[0].assigned, r0);
+    let small = topo.replica_plan(&nodes[..1]).unwrap();
+    assert_eq!(small[0].assigned.len(), 1);
+    assert!(small[0].under_replicated);
+    assert!(!small[1].under_replicated);
+    assert!(small[2].under_replicated);
+    let no_nodes = topo.replica_plan(&[]).unwrap();
+    assert!(
+        no_nodes
+            .iter()
+            .all(|a| a.assigned.is_empty() && a.under_replicated)
+    );
+    for bad_nodes in [vec!["".to_string()], vec!["n1".into(), "n1".into()]] {
+        assert_eq!(
+            topo.replica_plan(&bad_nodes).unwrap_err().read_code(),
+            ErrCode::InvalidArg
+        );
+    }
     // Validation: hard redundancy cap, coverage, ordering, uniqueness.
     assert_eq!(
         Topology::new(2, vec![part("x", b"", None, 3)])
@@ -1896,6 +1949,453 @@ fn recovery_info_and_deep_verify_check_log_meta_and_covered_segments() {
     assert_eq!(
         db.verify_integrity().err().unwrap().read_code(),
         ErrCode::Corrupt
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn manifest_slot_fallback_is_reported_verified_readonly_and_repaired_writable() {
+    let dir = temp_test_dir("hardening_manifest_heal");
+    let path = dir.join("db.yb");
+    {
+        let mut db = Database::open(&path).unwrap();
+        db.create_table(TableSchema::simple("t")).unwrap();
+        db.put("t", b"k", "cf_default", b"v", b"val").unwrap();
+        db.flush().unwrap();
+        db.create_snapshot("s").unwrap();
+        db.create_snapshot("s2").unwrap();
+    }
+    corrupt_newest_slot(&path);
+    // Read-only open falls back, reports it, does not modify slots, and deep
+    // verification reports the invalid durable slot.
+    let ro = Database::open_with(
+        &path,
+        Box::new(StdFs::new()),
+        Box::new(LogicalClock::new(1_000)),
+        Options {
+            read_only: true,
+            create_if_missing: false,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let info = ro.recovery_info().clone();
+    assert!(info.manifest_fallback);
+    assert!(!info.manifest_repaired);
+    assert_eq!(
+        ro.get("t", b"k", "cf_default", b"v").unwrap(),
+        Some(b"val".to_vec())
+    );
+    assert_eq!(
+        ro.verify_integrity().err().unwrap().read_code(),
+        ErrCode::Corrupt
+    );
+    drop(ro);
+    // Writable open heals the damaged slot automatically.
+    let rw = Database::open(&path).unwrap();
+    let info = rw.recovery_info().clone();
+    assert!(info.manifest_fallback);
+    assert!(info.manifest_repaired);
+    rw.verify_integrity().unwrap();
+    assert_eq!(
+        rw.get("t", b"k", "cf_default", b"v").unwrap(),
+        Some(b"val".to_vec())
+    );
+    drop(rw);
+    // Both slots are valid again.
+    let again = Database::open(&path).unwrap();
+    let info = again.recovery_info().clone();
+    assert!(!info.manifest_fallback);
+    assert!(!info.manifest_repaired);
+    again.verify_integrity().unwrap();
+    assert_eq!(
+        again.get("t", b"k", "cf_default", b"v").unwrap(),
+        Some(b"val".to_vec())
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_sync_forces_normal_mode_wal_fsync_and_rejects_read_only() {
+    let dir = temp_test_dir("hardening_sync");
+    let path = dir.join("db.yb");
+    let plan = FaultPlan {
+        fail_sync_at: Some(3),
+        ..FaultPlan::default()
+    };
+    let mut db = Database::open_with(
+        &path,
+        Box::new(FaultFs::new(plan)),
+        Box::new(LogicalClock::new(1_000)),
+        Options {
+            sync_mode: ysdb::core::log::SyncMode::Normal,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    db.create_table(TableSchema::simple("t")).unwrap();
+    db.put("t", b"k", "cf_default", b"v", b"val").unwrap();
+    assert_eq!(db.sync().unwrap_err().read_code(), ErrCode::Io);
+    drop(db);
+    let mut db = Database::open(&path).unwrap();
+    assert_eq!(
+        db.get("t", b"k", "cf_default", b"v").unwrap(),
+        Some(b"val".to_vec())
+    );
+    db.sync().unwrap();
+    drop(db);
+    let mut ro = Database::open_with(
+        &path,
+        Box::new(StdFs::new()),
+        Box::new(LogicalClock::new(1_000)),
+        Options {
+            read_only: true,
+            create_if_missing: false,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(ro.verify_integrity().unwrap().tables, 1);
+    assert_eq!(ro.sync().unwrap_err().read_code(), ErrCode::ReadOnly);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rust_export_partition_api_filters_and_reports() {
+    let dir = temp_test_dir("hardening_export_api");
+    let src_path = dir.join("src.yb");
+    {
+        let mut db = Database::open(&src_path).unwrap();
+        db.put_kv("kv", b"a1", b"one").unwrap();
+        db.put_kv("kv", b"m1", b"two").unwrap();
+        db.put_kv("kv", b"z1", b"three").unwrap();
+        let topo = Topology::new(
+            2,
+            vec![
+                PartitionSpec {
+                    name: "p0".into(),
+                    start_key: vec![],
+                    end_key: Some(b"m".to_vec()),
+                    replicas: 1,
+                },
+                PartitionSpec {
+                    name: "p1".into(),
+                    start_key: b"m".to_vec(),
+                    end_key: None,
+                    replicas: 2,
+                },
+            ],
+        )
+        .unwrap();
+        db.set_topology(topo).unwrap();
+        db.flush().unwrap();
+    }
+    let src = Database::open_with(
+        &src_path,
+        Box::new(StdFs::new()),
+        Box::new(LogicalClock::new(1_000)),
+        Options {
+            read_only: true,
+            create_if_missing: false,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let target = dir.join("p1.yb");
+    let report = src.export_partition_to("p1", &target).unwrap();
+    assert_eq!(report.partition, "p1");
+    assert!(report.ops >= 2);
+    assert_eq!(report.applied_ops, report.ops as u64);
+    assert_eq!(report.tables, 1);
+    assert!(report.sst_files >= 1);
+    let dst = Database::open(&target).unwrap();
+    assert_eq!(dst.get_kv("kv", b"a1").unwrap(), None);
+    assert_eq!(dst.get_kv("kv", b"m1").unwrap(), Some(b"two".to_vec()));
+    assert_eq!(dst.get_kv("kv", b"z1").unwrap(), Some(b"three".to_vec()));
+    dst.verify_integrity().unwrap();
+    drop(dst);
+    assert_eq!(
+        src.export_partition_to("p1", &target)
+            .unwrap_err()
+            .read_code(),
+        ErrCode::Exists
+    );
+    let missing = dir.join("missing.yb");
+    assert_eq!(
+        src.export_partition_to("missing", &missing)
+            .unwrap_err()
+            .read_code(),
+        ErrCode::NotFound
+    );
+    assert!(!missing.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sql_bound_parameters_are_typed_quoted_and_counted() {
+    let dir = temp_test_dir("hardening_params");
+    let path = dir.join("db.yb");
+    let mut db = Database::open(&path).unwrap();
+    execute(
+        &mut db,
+        "CREATE TABLE p (id INT PRIMARY KEY, name TEXT, score FLOAT, raw BLOB)",
+    )
+    .unwrap();
+    assert_eq!(
+        bind_params(
+            "INSERT INTO p VALUES (?, ?, ?, ?)",
+            &[
+                SqlValue::Int(1),
+                SqlValue::Text("O'Reilly".into()),
+                SqlValue::Float(2.0),
+                SqlValue::Blob(vec![0, 0xAB, 0xFF]),
+            ],
+        )
+        .unwrap(),
+        "INSERT INTO p VALUES (1, 'O''Reilly', 2.0, X'00ABFF')"
+    );
+    let res = execute_params(
+        &mut db,
+        "INSERT INTO p VALUES (?, ?, ?, ?)",
+        &[
+            SqlValue::Int(1),
+            SqlValue::Text("O'Reilly".into()),
+            SqlValue::Float(2.0),
+            SqlValue::Blob(vec![0, 0xAB, 0xFF]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(res, ExecResult::Affected { rows: 1 });
+    execute_params(
+        &mut db,
+        "INSERT INTO p VALUES (?, ?, ?, ?)",
+        &[
+            SqlValue::Int(2),
+            SqlValue::Text("second".into()),
+            SqlValue::Float(-1.25),
+            SqlValue::Blob(vec![1, 2]),
+        ],
+    )
+    .unwrap();
+    let rows = match execute_params(
+        &mut db,
+        "SELECT id, name, raw FROM p WHERE name = ? AND id = ?",
+        &[SqlValue::Text("O'Reilly".into()), SqlValue::Int(1)],
+    )
+    .unwrap()
+    {
+        ExecResult::Rows(q) => q.rows,
+        _ => panic!("rows"),
+    };
+    assert_eq!(
+        rows,
+        vec![vec![
+            SqlValue::Int(1),
+            SqlValue::Text("O'Reilly".into()),
+            SqlValue::Blob(vec![0, 0xAB, 0xFF])
+        ]]
+    );
+    // A malicious string parameter is data, not SQL syntax.
+    let rows = match execute_params(
+        &mut db,
+        "SELECT id FROM p WHERE name = ?",
+        &[SqlValue::Text("' OR 1=1 --".into())],
+    )
+    .unwrap()
+    {
+        ExecResult::Rows(q) => q.rows,
+        _ => panic!("rows"),
+    };
+    assert!(rows.is_empty());
+    // Placeholders in string literals and comments are not bound.
+    let rows = match execute_params(
+        &mut db,
+        "SELECT id FROM p WHERE name = '?' -- ?\n AND id = ?",
+        &[SqlValue::Int(2)],
+    )
+    .unwrap()
+    {
+        ExecResult::Rows(q) => q.rows,
+        _ => panic!("rows"),
+    };
+    assert!(rows.is_empty());
+    let rows = match execute_params(
+        &mut db,
+        "SELECT id FROM p -- ?\n WHERE id = ?",
+        &[SqlValue::Int(2)],
+    )
+    .unwrap()
+    {
+        ExecResult::Rows(q) => q.rows,
+        _ => panic!("rows"),
+    };
+    assert_eq!(rows, vec![vec![SqlValue::Int(2)]]);
+    execute_params(
+        &mut db,
+        "UPDATE p SET score = ? WHERE id = ?",
+        &[SqlValue::Float(3.5), SqlValue::Int(1)],
+    )
+    .unwrap();
+    assert_eq!(
+        execute_params(
+            &mut db,
+            "SELECT COUNT(*) FROM p WHERE score = ?",
+            &[SqlValue::Float(3.5)]
+        )
+        .unwrap(),
+        ExecResult::Rows(ysdb::sql::QueryResult {
+            columns: vec!["COUNT(*)".into()],
+            rows: vec![vec![SqlValue::Int(1)]]
+        })
+    );
+    assert_eq!(
+        execute_params(&mut db, "SELECT id FROM p WHERE id = ?", &[])
+            .unwrap_err()
+            .read_code(),
+        ErrCode::InvalidArg
+    );
+    assert_eq!(
+        execute_params(
+            &mut db,
+            "SELECT id FROM p WHERE id = 1",
+            &[SqlValue::Int(1)]
+        )
+        .unwrap_err()
+        .read_code(),
+        ErrCode::InvalidArg
+    );
+    assert_eq!(
+        bind_params("SELECT id FROM p WHERE name = ?", &[SqlValue::Null]).unwrap(),
+        "SELECT id FROM p WHERE name = NULL"
+    );
+    let null_rows = match execute_params(
+        &mut db,
+        "SELECT id FROM p WHERE name = ?",
+        &[SqlValue::Null],
+    )
+    .unwrap()
+    {
+        ExecResult::Rows(q) => q.rows,
+        _ => panic!("rows"),
+    };
+    assert!(null_rows.is_empty());
+    assert_eq!(
+        execute_params(
+            &mut db,
+            "SELECT id FROM p WHERE score = ?",
+            &[SqlValue::Float(f64::NAN)]
+        )
+        .unwrap_err()
+        .read_code(),
+        ErrCode::TypeMismatch
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sql_null_literal_is_null_and_update_to_null() {
+    let dir = temp_test_dir("hardening_null");
+    let path = dir.join("db.yb");
+    let mut db = Database::open(&path).unwrap();
+    affected(
+        &mut db,
+        "CREATE TABLE n (id INT PRIMARY KEY, name TEXT, val FLOAT)",
+    );
+    affected(&mut db, "CREATE INDEX idx_name ON n(name)");
+    affected(
+        &mut db,
+        "INSERT INTO n VALUES (1, 'a', 1.0), (2, NULL, NULL), (3, 'c', 3.0)",
+    );
+    let rows = sql_rows(&mut db, "SELECT id FROM n WHERE name IS NULL ORDER BY id");
+    assert_eq!(rows, vec![vec![SqlValue::Int(2)]]);
+    let rows = sql_rows(
+        &mut db,
+        "SELECT id FROM n WHERE name IS NOT NULL ORDER BY id",
+    );
+    assert_eq!(rows, vec![vec![SqlValue::Int(1)], vec![SqlValue::Int(3)]]);
+    assert!(sql_rows(&mut db, "SELECT id FROM n WHERE name = NULL ORDER BY id").is_empty());
+    assert!(sql_rows(&mut db, "SELECT id FROM n WHERE id = NULL ORDER BY id").is_empty());
+    assert!(sql_rows(&mut db, "SELECT id FROM n WHERE id IS NULL ORDER BY id").is_empty());
+    let rows = sql_rows(&mut db, "SELECT id, name, val FROM n ORDER BY id");
+    assert_eq!(
+        rows[1],
+        vec![SqlValue::Int(2), SqlValue::Null, SqlValue::Null]
+    );
+    assert_eq!(
+        affected(&mut db, "UPDATE n SET name = NULL WHERE id = 1"),
+        1
+    );
+    let rows = sql_rows(&mut db, "SELECT id FROM n WHERE name IS NULL ORDER BY id");
+    assert_eq!(rows, vec![vec![SqlValue::Int(1)], vec![SqlValue::Int(2)]]);
+    assert!(db.lookup_index("n", "idx_name", b"a").is_empty());
+    assert_eq!(db.lookup_index("n", "idx_name", b"c"), vec![int_pk(3)]);
+    assert_eq!(affected(&mut db, "DELETE FROM n WHERE name IS NULL"), 2);
+    let rows = sql_rows(&mut db, "SELECT id FROM n ORDER BY id");
+    assert_eq!(rows, vec![vec![SqlValue::Int(3)]]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sql_limit_offset_applies_after_order_group_and_aggregate() {
+    let dir = temp_test_dir("hardening_offset");
+    let path = dir.join("db.yb");
+    let mut db = Database::open(&path).unwrap();
+    affected(&mut db, "CREATE TABLE q (id INT PRIMARY KEY, v TEXT)");
+    affected(
+        &mut db,
+        "INSERT INTO q VALUES (1,'a'),(2,'a'),(3,'b'),(4,'b'),(5,'c')",
+    );
+    let rows = sql_rows(&mut db, "SELECT id FROM q ORDER BY id LIMIT 2 OFFSET 1");
+    assert_eq!(rows, vec![vec![SqlValue::Int(2)], vec![SqlValue::Int(3)]]);
+    let rows = sql_rows(
+        &mut db,
+        "SELECT id FROM q ORDER BY id DESC LIMIT 2 OFFSET 1",
+    );
+    assert_eq!(rows, vec![vec![SqlValue::Int(4)], vec![SqlValue::Int(3)]]);
+    let rows = sql_rows(&mut db, "SELECT id FROM q ORDER BY id OFFSET 4");
+    assert_eq!(rows, vec![vec![SqlValue::Int(5)]]);
+    assert!(sql_rows(&mut db, "SELECT id FROM q ORDER BY id OFFSET 99").is_empty());
+    assert!(sql_rows(&mut db, "SELECT id FROM q ORDER BY id LIMIT 0 OFFSET 2").is_empty());
+    let rows = sql_rows(&mut db, "SELECT id FROM q ORDER BY id LIMIT 2");
+    assert_eq!(rows, vec![vec![SqlValue::Int(1)], vec![SqlValue::Int(2)]]);
+    let rows = sql_rows(
+        &mut db,
+        "SELECT v FROM q GROUP BY v ORDER BY v LIMIT 2 OFFSET 1",
+    );
+    assert_eq!(
+        rows,
+        vec![
+            vec![SqlValue::Text("b".into())],
+            vec![SqlValue::Text("c".into())]
+        ]
+    );
+    let rows = sql_rows(&mut db, "SELECT COUNT(*) FROM q LIMIT 1 OFFSET 1");
+    assert!(rows.is_empty());
+    let rows = sql_rows(&mut db, "SELECT COUNT(*) FROM q LIMIT 1 OFFSET 0");
+    assert_eq!(rows, vec![vec![SqlValue::Int(5)]]);
+    assert_eq!(
+        execute(&mut db, "SELECT id FROM q LIMIT -1")
+            .unwrap_err()
+            .read_code(),
+        ErrCode::SqlSemantic
+    );
+    assert_eq!(
+        execute(&mut db, "SELECT id FROM q OFFSET -1")
+            .unwrap_err()
+            .read_code(),
+        ErrCode::SqlSemantic
+    );
+    assert_eq!(
+        execute(&mut db, "SELECT id FROM q LIMIT 'x'")
+            .unwrap_err()
+            .read_code(),
+        ErrCode::SqlSyntax
+    );
+    assert_eq!(
+        execute(&mut db, "SELECT id FROM q OFFSET 'x'")
+            .unwrap_err()
+            .read_code(),
+        ErrCode::SqlSyntax
     );
     let _ = fs::remove_dir_all(&dir);
 }

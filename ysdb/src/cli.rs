@@ -76,6 +76,9 @@ fn print_help() {
         "usage: ysdb <db.yb> [-c \"SQL\"]\n\
                ysdb demo [path]\n\
                ysdb check <db.yb>\n\
+               ysdb recover <db.yb>\n\
+               ysdb restore <src.yb> <dst.yb>\n\
+               ysdb export-partition <src.yb> <partition> <dst.yb>\n\
                ysdb stats <db.yb>\n\
                ysdb gc <db.yb>\n\
                ysdb flush <db.yb>\n\
@@ -86,7 +89,7 @@ fn print_help() {
                ysdb backup <src.yb> <dst.yb>\n\
                ysdb sync <src.yb> <dst.yb> [target_seq]\n\
                ysdb serve <db.yb> <addr> [--token t]\n\
-               ysdb pull <addr> <dst.yb> [--token t] [--partition name]\n\
+               ysdb pull <addr> <dst.yb> [--token t] [--partition names]\n\
                ysdb prune <db.yb> <before_seq>\n\
                ysdb bench [rows]\n\
                ysdb --version\n\
@@ -585,6 +588,104 @@ pub fn run() {
         }
         return;
     }
+    if args[0] == "recover" {
+        if args.len() < 2 {
+            eprintln!("usage: ysdb recover <db.yb>");
+            std::process::exit(2);
+        }
+        let db = match Database::open(&args[1]) {
+            Ok(db) => db,
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        };
+        let r = db.recovery_info();
+        match db.verify_integrity() {
+            Ok(rep) => {
+                println!(
+                    "recovered: segments={} skipped={} replayed={} batches={} truncated_tail={} manifest_fallback={} manifest_repaired={} OK: tables={} sst_files={} log_segments={} log_batches={} applied_seq={}",
+                    r.log_segments,
+                    r.skipped_meta_segments,
+                    r.replayed_segments,
+                    r.replayed_batches,
+                    r.truncated_tail_bytes,
+                    r.manifest_fallback,
+                    r.manifest_repaired,
+                    rep.tables,
+                    rep.sst_files,
+                    rep.log_segments,
+                    rep.log_batches,
+                    rep.applied_seq
+                );
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if args[0] == "restore" {
+        if args.len() < 3 {
+            eprintln!("usage: ysdb restore <src.yb> <dst.yb>");
+            std::process::exit(2);
+        }
+        let src = match open_read_only(&args[1]) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(e) = src.backup_to(std::path::Path::new(&args[2])) {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        drop(src);
+        let dst = match open_read_only(&args[2]) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        };
+        match dst.verify_integrity() {
+            Ok(rep) => println!(
+                "restored {} (tables={} sst_files={} applied_seq={})",
+                args[2], rep.tables, rep.sst_files, rep.applied_seq
+            ),
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if args[0] == "export-partition" {
+        if args.len() < 4 {
+            eprintln!("usage: ysdb export-partition <src.yb> <partition> <dst.yb>");
+            std::process::exit(2);
+        }
+        let src = match open_read_only(&args[1]) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        };
+        match src.export_partition_to(&args[2], std::path::Path::new(&args[3])) {
+            Ok(r) => println!(
+                "exported partition={} ops={} applied_ops={} tables={} sst_files={} applied_seq={}",
+                r.partition, r.ops, r.applied_ops, r.tables, r.sst_files, r.applied_seq
+            ),
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args[0] == "stats" {
         if args.len() < 2 {
             eprintln!("usage: ysdb stats <db.yb>");
@@ -601,7 +702,7 @@ pub fn run() {
             Ok(s) => {
                 let r = db.recovery_info();
                 println!(
-                    "tables={} sst_files={} memtable_entries={} memtable_versions={} sst_bytes={} log_bytes={} changes={} snapshots={} applied_seq={} recovery_segments={} recovery_skipped={} recovery_replayed={} recovery_batches={} recovery_truncated_tail={}",
+                    "tables={} sst_files={} memtable_entries={} memtable_versions={} sst_bytes={} log_bytes={} changes={} snapshots={} applied_seq={} recovery_segments={} recovery_skipped={} recovery_replayed={} recovery_batches={} recovery_truncated_tail={} recovery_manifest_fallback={} recovery_manifest_repaired={}",
                     s.tables,
                     s.sst_files,
                     s.memtable_entries,
@@ -615,7 +716,9 @@ pub fn run() {
                     r.skipped_meta_segments,
                     r.replayed_segments,
                     r.replayed_batches,
-                    r.truncated_tail_bytes
+                    r.truncated_tail_bytes,
+                    r.manifest_fallback,
+                    r.manifest_repaired
                 );
             }
             Err(e) => {
@@ -627,9 +730,14 @@ pub fn run() {
     }
     if args[0] == "topology" {
         if args.len() < 2 {
-            eprintln!("usage: ysdb topology <db.yb>");
+            eprintln!("usage: ysdb topology <db.yb> [--nodes n1,n2,...]");
             std::process::exit(2);
         }
+        let nodes: Option<Vec<String>> = args
+            .iter()
+            .position(|a| a == "--nodes")
+            .and_then(|i| args.get(i + 1))
+            .map(|s| s.split(',').map(String::from).collect());
         let db = match open_read_only(&args[1]) {
             Ok(d) => d,
             Err(e) => {
@@ -639,6 +747,17 @@ pub fn run() {
         };
         match db.topology() {
             Some(t) => {
+                let plan = if let Some(nodes) = &nodes {
+                    match t.replica_plan(nodes) {
+                        Ok(plan) => Some(plan),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                } else {
+                    None
+                };
                 println!(
                     "redundancy_limit={} partitions={}",
                     t.redundancy_limit,
@@ -646,8 +765,19 @@ pub fn run() {
                 );
                 for (i, p) in t.partitions.iter().enumerate() {
                     let effective = t.effective_replicas(i).unwrap_or(0);
+                    let extra = plan
+                        .as_ref()
+                        .map(|plan| {
+                            let a = &plan[i];
+                            format!(
+                                " assigned={} under_replicated={}",
+                                a.assigned.join(","),
+                                a.under_replicated
+                            )
+                        })
+                        .unwrap_or_default();
                     println!(
-                        "partition[{}] name={} replicas={} effective_replicas={} start={} end={}",
+                        "partition[{}] name={} replicas={} effective_replicas={} start={} end={}{}",
                         i,
                         p.name,
                         p.replicas,
@@ -656,7 +786,8 @@ pub fn run() {
                         p.end_key
                             .as_deref()
                             .map(hex_or_empty)
-                            .unwrap_or_else(|| "<inf>".into())
+                            .unwrap_or_else(|| "<inf>".into()),
+                        extra
                     );
                 }
             }
@@ -870,10 +1001,11 @@ fn handle_replication_client(mut s: std::net::TcpStream, db: &Database, token: O
         if flen > 0 && s.read_exact(&mut filter_bytes).is_err() {
             return Ok(());
         }
-        let range: Option<(Vec<u8>, Option<Vec<u8>>)> = if flen == 0 {
+        type PartitionRange = (Vec<u8>, Option<Vec<u8>>);
+        let ranges: Option<Vec<PartitionRange>> = if flen == 0 {
             None
         } else {
-            let name = match String::from_utf8(filter_bytes) {
+            let names = match String::from_utf8(filter_bytes) {
                 Ok(n) => n,
                 Err(_) => {
                     s.write_all(&STREAM_ERROR.to_le_bytes())?;
@@ -884,11 +1016,19 @@ fn handle_replication_client(mut s: std::net::TcpStream, db: &Database, token: O
                 s.write_all(&STREAM_ERROR.to_le_bytes())?;
                 return s.flush();
             };
-            let Some(part) = topo.partitions.iter().find(|p| p.name == name) else {
-                s.write_all(&STREAM_ERROR.to_le_bytes())?;
-                return s.flush();
-            };
-            Some((part.start_key.clone(), part.end_key.clone()))
+            let mut ranges = Vec::new();
+            for name in names.split(',') {
+                if name.is_empty() {
+                    s.write_all(&STREAM_ERROR.to_le_bytes())?;
+                    return s.flush();
+                }
+                let Some(part) = topo.partitions.iter().find(|p| p.name == name) else {
+                    s.write_all(&STREAM_ERROR.to_le_bytes())?;
+                    return s.flush();
+                };
+                ranges.push((part.start_key.clone(), part.end_key.clone()));
+            }
+            Some(ranges)
         };
         let stream_result = (|| -> Result<(), String> {
             for seg in segments {
@@ -899,7 +1039,7 @@ fn handle_replication_client(mut s: std::net::TcpStream, db: &Database, token: O
                 let batches =
                     decode_stream(&data, ReplayMode::Lenient).map_err(|e| e.to_string())?;
                 for batch in batches {
-                    if let Some((start, end)) = &range {
+                    if let Some(ranges) = &ranges {
                         for (i, op) in batch.ops.iter().enumerate() {
                             let seq = batch.seq_first + i as u64;
                             if seq <= since {
@@ -910,8 +1050,10 @@ fn handle_replication_client(mut s: std::net::TcpStream, db: &Database, token: O
                                 | ysdb::core::log::LogOp::DropTable { .. } => true,
                                 ysdb::core::log::LogOp::Put { row_key, .. }
                                 | ysdb::core::log::LogOp::Delete { row_key, .. } => {
-                                    row_key.as_slice() >= start.as_slice()
-                                        && end.as_deref().is_none_or(|e| row_key.as_slice() < e)
+                                    ranges.iter().any(|(start, end)| {
+                                        row_key.as_slice() >= start.as_slice()
+                                            && end.as_deref().is_none_or(|e| row_key.as_slice() < e)
+                                    })
                                 }
                             };
                             if !include {

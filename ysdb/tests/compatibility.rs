@@ -79,6 +79,7 @@ fn c_header_error_codes_are_abi_stable() {
         "ysdb_errmsg",
         "ysdb_exec",
         "ysdb_query",
+        "ysdb_exec_params",
         "ysdb_put",
         "ysdb_get",
         "ysdb_delete",
@@ -92,6 +93,7 @@ fn c_header_error_codes_are_abi_stable() {
         "ysdb_column_double",
         "ysdb_finalize",
         "ysdb_flush",
+        "ysdb_sync",
         "ysdb_begin",
         "ysdb_commit",
         "ysdb_rollback",
@@ -101,6 +103,9 @@ fn c_header_error_codes_are_abi_stable() {
         "ysdb_release_savepoint",
         "ysdb_get_stats",
         "ysdb_verify",
+        "ysdb_set_topology_bytes",
+        "ysdb_topology_get_bytes",
+        "ysdb_partition_for_key",
     ] {
         assert!(header.contains(sym), "header missing symbol {sym}");
     }

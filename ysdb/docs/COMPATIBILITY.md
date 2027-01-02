@@ -71,9 +71,12 @@ Numeric values never change across versions. Exported symbols:
 `ysdb_query`, `ysdb_put`, `ysdb_get`, `ysdb_delete`, `ysdb_prepare`,
 `ysdb_step`, `ysdb_column_count`, `ysdb_column_name`, `ysdb_column_text`,
 `ysdb_column_is_null`, `ysdb_column_int64`, `ysdb_column_double`,
-`ysdb_finalize`, `ysdb_flush`, `ysdb_begin`, `ysdb_commit`, `ysdb_rollback`,
+`ysdb_finalize`, `ysdb_flush`, `ysdb_sync`, `ysdb_begin`, `ysdb_commit`, `ysdb_rollback`,
 `ysdb_in_transaction`, `ysdb_savepoint`, `ysdb_rollback_to_savepoint`,
-`ysdb_release_savepoint`, `ysdb_get_stats`, `ysdb_verify`, `ysdb_config_default`,
+`ysdb_release_savepoint`, `ysdb_get_stats`, `ysdb_verify`, `ysdb_sync`,
+`ysdb_exec_params`,
+`ysdb_set_topology_bytes`, `ysdb_topology_get_bytes`, `ysdb_partition_for_key`,
+`ysdb_config_default`,
 `ysdb_open_with_config`.
 
 The C header compatibility test checks every error code and symbol, and the
@@ -88,6 +91,9 @@ changes; readers reject unknown versions as `Corrupt`. WAL/Manifest/SST
 checksums and structural bounds are verified on open (`verify_on_open`) and by
 `Database::verify_integrity()` / `ysdb check`. SQL syntax additions remain a
 superset; existing statements and error classes are preserved.
+
+
+
 
 
 

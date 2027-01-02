@@ -22,6 +22,8 @@ let mut db = Database::open("app.yb")?;
   `auto_flush_entries`, `max_changes`, `max_key_bytes`, `max_qualifier_bytes`,
   `max_value_bytes`, `max_batch_ops`, `max_name_bytes`, `log_retention_bytes`,
   `compaction_fanout`)
+- `sync()` — fsync the active WAL segment (explicit durability point for
+  `SyncMode::Normal`; rejected with `ReadOnly` on read-only databases)
 - `flush()` — freeze MemTables to SSTs, update Manifest, rotate log segment;
   also persists pending catalog changes when memtables are empty
 - `compact()` — TTL/snapshot-aware full merge per `(table, cf)` into one
@@ -38,7 +40,9 @@ let mut db = Database::open("app.yb")?;
 - `topology()`, `set_topology(Topology)`, `partition_for_key(key)`,
   `replicas_for_key(key, nodes)` — persistent key-range partition map with a
   hard redundancy cap; `Topology::new/validate/assign_replicas` and
-  `PartitionSpec` are in `ysdb::core::topology`
+  `PartitionSpec`, `ReplicaAssignment`, `replica_plan(nodes)` are in
+  `ysdb::core::topology` (node names must be unique/non-empty; empty node list
+  yields an under-replicated plan)
 - `garbage_collect() -> Result<usize, Err>` — delete stale SST `.tmp` files and
   SST files referenced by neither durable manifest generation; also runs on
   open and after manifest saves
@@ -102,7 +106,8 @@ let mut db = Database::open("app.yb")?;
   `127.0.0.1:0`) and streams framed log records followed by a zero terminator;
   `0xFFFFFFFF` signals auth/stream failure to the client. Request layout:
   `token_len u16 LE`, `token bytes`, `since u64 LE`, `filter_len u16 LE`,
-  `filter bytes` (empty = full stream, otherwise topology partition name;
+  `filter bytes` (empty = full stream, otherwise comma-separated topology
+  partition names;
   filtered stream sends catalog ops plus matching row-key ops as one-op
   batches preserving original seqs). Connections are
   served concurrently (up to 16 active), handshake reads time out after 10 s
@@ -128,12 +133,12 @@ CREATE [UNIQUE]? INDEX [IF NOT EXISTS] idx ON t (col);
 DROP INDEX [IF EXISTS] idx ON t;
 INSERT INTO t [(cols...)] VALUES (...), (...);
 SELECT * | col | COUNT(*) | SUM/MIN/MAX(col)
-  FROM t [[INNER | LEFT [OUTER]] JOIN t2 ON t.col = t2.col]
+  FROM t [[INNER | LEFT | RIGHT | FULL [OUTER]] JOIN t2 ON t.col = t2.col]
   [AS OF TIMESTAMP 'YYYY-MM-DD HH:MM:SS[.ffffff]' | AS OF SNAPSHOT name]
   [AS KNOWN SEQ n]
   [WHERE pred [AND pred...] [OR ...]]   -- = != < <= > >=, LIKE, IN, BETWEEN
   [GROUP BY col,...] [HAVING agg op lit [AND ...]]
-  [ORDER BY col [ASC|DESC],...] [LIMIT n];
+  [ORDER BY col [ASC|DESC],...] [LIMIT n [OFFSET m]];
 UPDATE t SET col = lit,... [WHERE ...];
 DELETE FROM t [WHERE ...];
 CREATE SNAPSHOT name; DROP SNAPSHOT name;
@@ -142,6 +147,14 @@ ALTER TABLE t DROP [COLUMN] col;
 BEGIN [TRANSACTION]; COMMIT [TRANSACTION]; ROLLBACK [TRANSACTION];
 SAVEPOINT name; ROLLBACK [TRANSACTION] TO [SAVEPOINT] name; RELEASE [SAVEPOINT] name;
 ```
+
+`ysdb::sql::bind_params(sql, &[SqlValue])` substitutes positional `?`
+placeholders outside string literals and `--` comments with safely rendered
+typed literals (TEXT quotes doubled, BLOB hex, FLOAT finite with decimal,
+count checked; NULL supported as SQL `NULL`; non-finite FLOAT rejected with `TYPE`; count mismatch
+`INVALID_ARG`). `ysdb::sql::execute_params(db, sql, params)` binds then
+executes. NOTE: this is Rust/SQL helper binding; C `ysdb_prepare` remains
+immediate execution without bind parameters.
 
 `ysdb::sql::execute(&mut Database, sql)` executes one statement and returns
 `ExecResult::{Rows(QueryResult), Affected{rows}}`;
@@ -153,6 +166,9 @@ SAVEPOINT name; ROLLBACK [TRANSACTION] TO [SAVEPOINT] name; RELEASE [SAVEPOINT] 
 ysdb [db.yb] [-c "SQL"]        # REPL (default ysdb.yb) or one-shot SQL
 ysdb demo [path]
 ysdb check <db.yb>             # read-only integrity report (strict verify)
+ysdb recover <db.yb>           # writable recovery/heal + full verification
+ysdb restore <src> <dst>       # read-only source, marker-safe copy + verify
+ysdb export-partition <src> <partition> <dst>  # offline filtered partition export
 ysdb stats <db.yb>             # read-only engine counters and sizes
 ysdb gc <db.yb>                # reclaim unreferenced SST and temp files
 ysdb flush <db.yb>             # flush memtables and rotate the log
@@ -162,7 +178,7 @@ ysdb branch <src.yb> <dst.yb> [at_seq]
 ysdb backup <src.yb> <dst.yb>
 ysdb sync <src.yb> <dst.yb> [target_seq]
 ysdb serve <db.yb> <addr> [--token t]
-ysdb pull <addr> <dst.yb> [--token t] [--partition name]
+ysdb pull <addr> <dst.yb> [--token t] [--partition name[,name...]]
 ysdb prune <db.yb> <before_seq>
 ysdb bench [rows]              # write/read/scan/flush/compact/recovery/memory metrics
 ysdb --version
@@ -170,12 +186,23 @@ ysdb --version
 
 ## C ABI (`include/ysdb.h`)
 
-- `ysdb_open`, `ysdb_close`, `ysdb_errmsg`, `ysdb_version`, `ysdb_flush`
+- `ysdb_open`, `ysdb_close`, `ysdb_errmsg`, `ysdb_version`, `ysdb_flush`, `ysdb_sync`
   (`ysdb_version` returns the Cargo package version, currently `1.0.0`)
 - `ysdb_begin`, `ysdb_commit`, `ysdb_rollback`, `ysdb_in_transaction`,
   `ysdb_savepoint`, `ysdb_rollback_to_savepoint`, `ysdb_release_savepoint`
 - `ysdb_get_stats(db, ysdb_stats *out)` and `ysdb_verify(db,
   ysdb_integrity *out)`; structs use `uint64_t` fields for ABI stability
+- `ysdb_exec_params(db, sql, const ysdb_value *params, nparams)` executes one
+  SQL statement with positional `?` parameters; `ysdb_value.kind`: 0=NULL,
+  1=INT (`int_val`), 2=FLOAT (`float_val`), 3=TEXT (NUL-terminated UTF-8),
+  4=BLOB (`blob` + `len`); non-finite floats/unknown kind/null pointers return
+  `INVALID_ARG`/`TYPE`
+- `ysdb_set_topology_bytes(db, data, len)` / `ysdb_topology_get_bytes(db, out,
+  *inout_len)` exchange canonical `YTOPO001` topology bytes (NULL out queries
+  required size; too small returns `RANGE`; missing topology returns `NOT_FOUND`)
+- `ysdb_partition_for_key(db, key, key_len, out_name, *inout_len, out_replicas)`
+  resolves a key range partition and effective replica count (`*inout_len`
+  includes trailing NUL; NULL out_name queries required size)
 - `ysdb_config_default(ysdb_config *out)` and `ysdb_open_with_config(path,
   cfg, out)`: configure sync/replay mode, create/verify flags, auto-flush,
   max_changes, write limits, log retention and compaction fanout across the
@@ -196,6 +223,19 @@ ysdb --version
   -Werror -Iinclude -fsyntax-only examples/c/demo.c` and `g++ -std=c++17
   -Wall -Wextra -Werror -Iinclude -fsyntax-only examples/cpp/demo.cpp`.
 - A locked database returns `YSDB_ERR_BUSY` (code 10).
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -164,12 +164,52 @@ impl FileSystem for StdFs {
     }
 
     fn rename_replace(&self, from: &Path, to: &Path) -> Result<(), Err> {
-        std::fs::rename(from, to).map_err(|e| {
-            io_err(
-                &format!("rename '{}' -> '{}'", from.display(), to.display()),
-                e,
-            )
-        })
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            unsafe extern "system" {
+                fn MoveFileExW(
+                    lp_existing_file_name: *const u16,
+                    lp_new_file_name: *const u16,
+                    dw_flags: u32,
+                ) -> i32;
+            }
+            const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+            const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+            let from_w: Vec<u16> = from
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let to_w: Vec<u16> = to
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let ok = unsafe {
+                MoveFileExW(
+                    from_w.as_ptr(),
+                    to_w.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            };
+            if ok == 0 {
+                return Err(io_err(
+                    &format!("rename '{}' -> '{}'", from.display(), to.display()),
+                    std::io::Error::last_os_error(),
+                ));
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::rename(from, to).map_err(|e| {
+                io_err(
+                    &format!("rename '{}' -> '{}'", from.display(), to.display()),
+                    e,
+                )
+            })
+        }
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), Err> {
@@ -453,6 +493,31 @@ mod tests {
         let mut f = fs.open_rw(&path).unwrap();
         assert_eq!(f.append(b"abcdef").unwrap_err().read_code(), ErrCode::Io);
         assert_eq!(fs.read_all(&path).unwrap(), b"abc");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    #[test]
+    fn rename_replace_overwrites_and_reports_missing_source() {
+        let dir = temp_test_dir("fs_rename_wt");
+        let from = dir.join("from.tmp");
+        let to = dir.join("to.bin");
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        let fs = StdFs::new();
+        fs.rename_replace(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        assert_eq!(
+            fs.rename_replace(&dir.join("missing"), &to)
+                .unwrap_err()
+                .read_code(),
+            ErrCode::Io
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

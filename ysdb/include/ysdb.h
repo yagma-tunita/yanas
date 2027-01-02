@@ -122,6 +122,9 @@ void ysdb_finalize(ysdb_stmt *stmt);
 /* Flush memtables to SSTables and rotate the active log segment. */
 int ysdb_flush(ysdb_db *db);
 
+/* fsync the active WAL segment (explicit durability point for Normal sync mode). */
+int ysdb_sync(ysdb_db *db);
+
 /* Explicit DML transactions. ysdb_begin starts a transaction, ysdb_commit
  * writes all staged operations as one atomic WAL record, ysdb_rollback
  * restores the previous in-memory state (no WAL bytes were written).
@@ -165,6 +168,27 @@ typedef struct ysdb_integrity {
 
 int ysdb_verify(ysdb_db *db, ysdb_integrity *out);
 
+/* Topology binary API: data is the canonical YTOPO001 file format. */
+int ysdb_set_topology_bytes(ysdb_db *db, const void *data, size_t len);
+/* Query required/copy topology bytes; *inout_len is capacity/required (NULL out queries). */
+int ysdb_topology_get_bytes(ysdb_db *db, void *out, size_t *inout_len);
+/* Find partition for a row key; *inout_len includes trailing NUL; out_name NULL queries. */
+int ysdb_partition_for_key(ysdb_db *db, const void *key, size_t key_len,
+                           char *out_name, size_t *inout_len, uint32_t *out_replicas);
+
+/* Typed SQL parameter for ysdb_exec_params. kind: 0=NULL, 1=INT (int_val),
+ * 2=FLOAT (float_val), 3=TEXT (NUL-terminated text), 4=BLOB (blob + len). */
+typedef struct ysdb_value {
+    int32_t kind;
+    int64_t int_val;
+    double float_val;
+    const char *text;
+    const void *blob;
+    size_t len;
+} ysdb_value;
+
+int ysdb_exec_params(ysdb_db *db, const char *sql,
+                     const ysdb_value *params, size_t nparams);
 #ifdef __cplusplus
 }
 #endif

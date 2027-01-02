@@ -294,6 +294,7 @@ impl Parser {
             Tok::Float(v) => Ok(Literal::Float(v)),
             Tok::Str(v) => Ok(Literal::Text(v)),
             Tok::Blob(v) => Ok(Literal::Blob(v)),
+            Tok::Ident(s) if s.eq_ignore_ascii_case("NULL") => Ok(Literal::Null),
             other => Err(syntax(format!(
                 "SQL syntax error: expected literal, got {other:?}"
             ))),
@@ -357,6 +358,14 @@ impl Parser {
                         column,
                         op: CmpOp::Like,
                         value,
+                    }]]);
+                } else if self.eat_kw("IS") {
+                    let not = self.eat_kw("NOT");
+                    self.expect_kw("NULL")?;
+                    and_terms.push(vec![vec![Pred {
+                        column,
+                        op: if not { CmpOp::IsNotNull } else { CmpOp::IsNull },
+                        value: Literal::Null,
                     }]]);
                 } else if self.eat_kw("BETWEEN") {
                     let low = self.parse_literal()?;
@@ -667,6 +676,14 @@ impl Parser {
             let _ = self.eat_kw("OUTER");
             self.expect_kw("JOIN")?;
             Some(JoinKind::Left)
+        } else if self.eat_kw("RIGHT") {
+            let _ = self.eat_kw("OUTER");
+            self.expect_kw("JOIN")?;
+            Some(JoinKind::Right)
+        } else if self.eat_kw("FULL") {
+            let _ = self.eat_kw("OUTER");
+            self.expect_kw("JOIN")?;
+            Some(JoinKind::Full)
         } else if self.eat_kw("JOIN") {
             Some(JoinKind::Inner)
         } else {
@@ -700,6 +717,7 @@ impl Parser {
             having: Vec::new(),
             order: Vec::new(),
             limit: None,
+            offset: None,
         };
         loop {
             if self.parse_option_temporal(&mut stmt)? {
@@ -806,6 +824,27 @@ impl Parser {
                     return Err(semantic("LIMIT must be non-negative"));
                 }
                 stmt.limit = Some(v as u64);
+                if self.eat_kw("OFFSET") {
+                    let lit = self.parse_literal()?;
+                    let Literal::Int(v) = lit else {
+                        return Err(syntax("OFFSET expects an integer"));
+                    };
+                    if v < 0 {
+                        return Err(semantic("OFFSET must be non-negative"));
+                    }
+                    stmt.offset = Some(v as u64);
+                }
+                continue;
+            }
+            if self.eat_kw("OFFSET") {
+                let lit = self.parse_literal()?;
+                let Literal::Int(v) = lit else {
+                    return Err(syntax("OFFSET expects an integer"));
+                };
+                if v < 0 {
+                    return Err(semantic("OFFSET must be non-negative"));
+                }
+                stmt.offset = Some(v as u64);
                 continue;
             }
             break;

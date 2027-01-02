@@ -583,6 +583,12 @@ fn cli_pull_partition_filter_and_error_paths() {
                 PartitionSpec {
                     name: "p1".into(),
                     start_key: b"m".to_vec(),
+                    end_key: Some(b"t".to_vec()),
+                    replicas: 1,
+                },
+                PartitionSpec {
+                    name: "p2".into(),
+                    start_key: b"t".to_vec(),
                     end_key: None,
                     replicas: 2,
                 },
@@ -595,6 +601,56 @@ fn cli_pull_partition_filter_and_error_paths() {
         let _ = Options::default();
     }
     let bin = env!("CARGO_BIN_EXE_ysdb");
+    let exported_p1 = dir.join("p1.yb");
+    let exp1 = Command::new(bin)
+        .args([
+            "export-partition",
+            src.to_str().unwrap(),
+            "p1",
+            exported_p1.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        exp1.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&exp1.stderr)
+    );
+    let exp1 = Database::open(&exported_p1).unwrap();
+    assert_eq!(exp1.get_kv("kv", b"a1").unwrap(), None);
+    assert_eq!(exp1.get_kv("kv", b"m1").unwrap(), Some(b"two".to_vec()));
+    assert_eq!(exp1.get_kv("kv", b"z1").unwrap(), None);
+    exp1.verify_integrity().unwrap();
+    let bad_export = dir.join("bad_export.yb");
+    let exp_bad = Command::new(bin)
+        .args([
+            "export-partition",
+            src.to_str().unwrap(),
+            "missing",
+            bad_export.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!exp_bad.status.success());
+    assert!(!bad_export.exists());
+    let plan = Command::new(bin)
+        .args(["topology", src.to_str().unwrap(), "--nodes", "n1,n2,n3"])
+        .output()
+        .unwrap();
+    assert!(
+        plan.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let pout = String::from_utf8_lossy(&plan.stdout);
+    assert!(pout.contains("redundancy_limit=2"), "{pout}");
+    assert!(pout.contains("assigned="), "{pout}");
+    assert!(pout.contains("under_replicated=false"), "{pout}");
+    let bad_plan = Command::new(bin)
+        .args(["topology", src.to_str().unwrap(), "--nodes", "n1,n1"])
+        .output()
+        .unwrap();
+    assert!(!bad_plan.status.success());
     let mut child = ChildGuard::new(
         Command::new(bin)
             .args(["serve", src.to_str().unwrap(), "127.0.0.1:0"])
@@ -618,6 +674,22 @@ fn cli_pull_partition_filter_and_error_paths() {
         pulled.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&pulled.stderr)
+    );
+    let dst_multi = dir.join("multi.yb");
+    let multi = Command::new(bin)
+        .args([
+            "pull",
+            &addr,
+            dst_multi.to_str().unwrap(),
+            "--partition",
+            "p0,p1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        multi.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&multi.stderr)
     );
     let full = Command::new(bin)
         .args(["pull", &addr, dst_full.to_str().unwrap()])
@@ -647,10 +719,85 @@ fn cli_pull_partition_filter_and_error_paths() {
     assert_eq!(part.get_kv("kv", b"m1").unwrap(), None);
     assert_eq!(part.get_kv("kv", b"z1").unwrap(), None);
     part.verify_integrity().unwrap();
+    let multi = Database::open(&dst_multi).unwrap();
+    assert_eq!(multi.get_kv("kv", b"a1").unwrap(), Some(b"one".to_vec()));
+    assert_eq!(multi.get_kv("kv", b"m1").unwrap(), Some(b"two".to_vec()));
+    assert_eq!(multi.get_kv("kv", b"z1").unwrap(), None);
+    multi.verify_integrity().unwrap();
     let full = Database::open(&dst_full).unwrap();
     assert_eq!(full.get_kv("kv", b"a1").unwrap(), Some(b"one".to_vec()));
     assert_eq!(full.get_kv("kv", b"m1").unwrap(), Some(b"two".to_vec()));
     assert_eq!(full.get_kv("kv", b"z1").unwrap(), Some(b"three".to_vec()));
     full.verify_integrity().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_recover_heals_manifest_and_restore_verifies_copy() {
+    let dir = temp_test_dir("cli_recover_restore");
+    let path = dir.join("src.yb");
+    {
+        let mut db = Database::open(&path).unwrap();
+        db.create_table(ysdb::core::catalog::TableSchema::simple("t"))
+            .unwrap();
+        db.put("t", b"k", "cf_default", b"v", b"val").unwrap();
+        db.flush().unwrap();
+        db.create_snapshot("s").unwrap();
+    }
+    let mut mpath = path.as_os_str().to_os_string();
+    mpath.push(".manifest");
+    let mpath = std::path::PathBuf::from(mpath);
+    let mut bytes = std::fs::read(&mpath).unwrap();
+    let g0 = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+    let g1 = u64::from_le_bytes(bytes[64 * 1024 + 4..64 * 1024 + 12].try_into().unwrap());
+    let newest = if g0 >= g1 { 0 } else { 1 };
+    bytes[newest * 64 * 1024 + 20] ^= 0xFF;
+    std::fs::write(&mpath, bytes).unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_ysdb");
+    let recover = Command::new(bin)
+        .arg("recover")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        recover.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&recover.stderr)
+    );
+    let out = String::from_utf8_lossy(&recover.stdout);
+    assert!(out.contains("manifest_fallback=true"), "{out}");
+    assert!(out.contains("manifest_repaired=true"), "{out}");
+    assert!(out.contains("OK:"), "{out}");
+
+    let dst = dir.join("dst.yb");
+    let restore = Command::new(bin)
+        .arg("restore")
+        .arg(&path)
+        .arg(&dst)
+        .output()
+        .unwrap();
+    assert!(
+        restore.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&restore.stderr)
+    );
+    let out = String::from_utf8_lossy(&restore.stdout);
+    assert!(out.contains("restored"), "{out}");
+    let copy = Database::open(&dst).unwrap();
+    assert_eq!(
+        copy.get("t", b"k", "cf_default", b"v").unwrap(),
+        Some(b"val".to_vec())
+    );
+    copy.verify_integrity().unwrap();
+    drop(copy);
+    // Restore refuses an existing target.
+    let again = Command::new(bin)
+        .arg("restore")
+        .arg(&path)
+        .arg(&dst)
+        .output()
+        .unwrap();
+    assert!(!again.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }

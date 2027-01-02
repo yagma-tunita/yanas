@@ -89,6 +89,11 @@ int main(int argc, char **argv) {
     CHECK(memcmp(buf, "one", 3) == 0, "kv value");
     CHECK(ysdb_get(db, table, "missing", 7, buf, &out_len) == YSDB_ERR_NOT_FOUND, "kv missing");
     CHECK(ysdb_delete(db, table, key, strlen(key)) == YSDB_OK, "kv delete");
+    CHECK(ysdb_sync(db) == YSDB_OK, "sync");
+    size_t tlen = 0;
+    CHECK(ysdb_topology_get_bytes(db, NULL, &tlen) == YSDB_ERR_NOT_FOUND, "topology none");
+    CHECK(ysdb_set_topology_bytes(db, NULL, 0) == YSDB_ERR_INVALID_ARG, "topology null");
+    CHECK(ysdb_partition_for_key(db, NULL, 1, NULL, &tlen, NULL) == YSDB_ERR_INVALID_ARG, "partition null");
     CHECK(ysdb_flush(db) == YSDB_OK, "flush");
     CHECK(ysdb_in_transaction(db) == 0, "tx idle");
     CHECK(ysdb_begin(db) == YSDB_OK, "tx begin");
@@ -119,6 +124,25 @@ int main(int argc, char **argv) {
     CHECK(ysdb_release_savepoint(db, "sp1") == YSDB_OK, "release savepoint");
     CHECK(ysdb_release_savepoint(db, "sp1") == YSDB_ERR_NOT_FOUND, "released savepoint gone");
     CHECK(ysdb_rollback(db) == YSDB_OK, "sp rollback tx");
+    ysdb_value pv[4];
+    memset(pv, 0, sizeof(pv));
+    pv[0].kind = 1;
+    pv[0].int_val = 10;
+    pv[1].kind = 3;
+    pv[1].text = "O'Reilly";
+    pv[2].kind = 2;
+    pv[2].float_val = 3.5;
+    pv[3].kind = 4;
+    const unsigned char blob_data[2] = {0x01, 0x02};
+    pv[3].blob = blob_data;
+    pv[3].len = 2;
+    CHECK(ysdb_exec_params(db, "INSERT INTO t (id, name, score) VALUES (?, ?, ?)", pv, 3) == YSDB_OK, "exec params ok");
+    ysdb_value badv = pv[0];
+    badv.kind = 99;
+    CHECK(ysdb_exec_params(db, "SELECT id FROM t WHERE id = ?", &badv, 1) == YSDB_ERR_INVALID_ARG, "bad param kind");
+    CHECK(ysdb_exec_params(db, "SELECT id FROM t WHERE id = ?", NULL, 1) == YSDB_ERR_INVALID_ARG, "null params");
+    CHECK(ysdb_exec_params(db, "SELECT id FROM t WHERE name IS NULL", NULL, 0) == YSDB_OK, "exec params none");
+    CHECK(ysdb_exec(db, "DELETE FROM t WHERE id = 10") == YSDB_OK, "params cleanup");
     ysdb_stats st;
     memset(&st, 0, sizeof(st));
     CHECK(ysdb_get_stats(db, &st) == YSDB_OK, "stats");
@@ -171,6 +195,7 @@ int main(int argc, char **argv) {
     printf("abi_full ok rows=%d saw_null=%d\n", qrows, g_saw_null);
     return 0;
 }
+
 
 
 

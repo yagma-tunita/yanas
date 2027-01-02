@@ -9,6 +9,7 @@ fn lit_to_value(col: &ColumnDef, lit: &Literal) -> Result<SqlValue, Err> {
         (ColumnType::Float, Literal::Int(v)) => SqlValue::Float(*v as f64),
         (ColumnType::Text, Literal::Text(v)) => SqlValue::Text(v.clone()),
         (ColumnType::Blob, Literal::Blob(v)) => SqlValue::Blob(v.clone()),
+        (_, Literal::Null) => SqlValue::Null,
         _ => {
             return Err(Err::new(
                 ErrCode::TypeMismatch,
@@ -129,6 +130,9 @@ fn pk_bounds(schema: &TableSchema, filter: &Filter) -> Result<(Vec<u8>, Option<V
         if p.column != pkc.name {
             continue;
         }
+        if matches!(p.op, CmpOp::IsNull | CmpOp::IsNotNull) || matches!(p.value, Literal::Null) {
+            continue;
+        }
         let v = lit_to_value(pkc, &p.value)?;
         let rk = pk_row_key(pkc, &v, schema.key_encoding)?;
         let (rstart, rend) = crate::core::keys::row_range(&rk);
@@ -141,7 +145,7 @@ fn pk_bounds(schema: &TableSchema, filter: &Filter) -> Result<(Vec<u8>, Option<V
             CmpOp::Le => apply_end(&mut end, rend),
             CmpOp::Gt => apply_start(&mut start, rend),
             CmpOp::Ge => apply_start(&mut start, rstart),
-            CmpOp::Ne | CmpOp::Like => {}
+            CmpOp::Ne | CmpOp::Like | CmpOp::IsNull | CmpOp::IsNotNull => {}
         }
     }
     Ok((start, end))
@@ -159,7 +163,7 @@ fn collect_rows(
     // not be used to resolve AS OF / AS KNOWN historical queries.
     if filter.len() == 1 && as_of.is_none() && known_seq.is_none() {
         for p in &filter[0] {
-            if !matches!(p.op, CmpOp::Eq) {
+            if !matches!(p.op, CmpOp::Eq) || matches!(p.value, Literal::Null) {
                 continue;
             }
             if let Some((iname, _)) = schema.indexes.iter().find(|(_, c)| *c == &p.column) {
@@ -233,6 +237,12 @@ fn like_match(text: &str, pattern: &str) -> bool {
 }
 
 fn eval_compare(a: &SqlValue, op: &CmpOp, b: &SqlValue) -> Result<bool, Err> {
+    if matches!(op, CmpOp::IsNull) {
+        return Ok(matches!(a, SqlValue::Null));
+    }
+    if matches!(op, CmpOp::IsNotNull) {
+        return Ok(!matches!(a, SqlValue::Null));
+    }
     if matches!(op, CmpOp::Like) {
         let (SqlValue::Text(t), SqlValue::Text(p)) = (a, b) else {
             return Err(Err::new(ErrCode::TypeMismatch, "LIKE requires TEXT"));
@@ -256,7 +266,7 @@ fn eval_compare(a: &SqlValue, op: &CmpOp, b: &SqlValue) -> Result<bool, Err> {
         CmpOp::Le => ord != Ordering::Greater,
         CmpOp::Gt => ord == Ordering::Greater,
         CmpOp::Ge => ord != Ordering::Less,
-        CmpOp::Like => unreachable!(),
+        CmpOp::Like | CmpOp::IsNull | CmpOp::IsNotNull => unreachable!(),
     })
 }
 
@@ -349,6 +359,9 @@ fn exec_insert(
             .collect::<Result<_, _>>()?;
         let row_key = pk_row_key(pkc, &typed[pk_idx], schema.key_encoding)?;
         for (c, v) in col_defs.iter().zip(typed.iter()) {
+            if matches!(v, SqlValue::Null) {
+                continue;
+            }
             let bytes = value_to_bytes(c, v)?;
             ops.push(WriteOp::Put {
                 table: table.to_string(),
@@ -439,6 +452,21 @@ fn agg_value(
     }
 }
 
+fn slice_rows<T>(rows: &mut Vec<T>, offset: Option<u64>, limit: Option<u64>) {
+    let off = usize::try_from(offset.unwrap_or(0)).unwrap_or(usize::MAX);
+    if off >= rows.len() {
+        rows.clear();
+    } else if off > 0 {
+        rows.drain(..off);
+    }
+    if let Some(limit) = limit {
+        let lim = usize::try_from(limit).unwrap_or(usize::MAX);
+        if rows.len() > lim {
+            rows.truncate(lim);
+        }
+    }
+}
+
 fn coerce_literal(lhs: &SqlValue, lit: &Literal) -> Result<SqlValue, Err> {
     match (lhs, lit) {
         (SqlValue::Int(_), Literal::Int(v)) => Ok(SqlValue::Int(*v)),
@@ -446,6 +474,7 @@ fn coerce_literal(lhs: &SqlValue, lit: &Literal) -> Result<SqlValue, Err> {
         (SqlValue::Float(_), Literal::Int(v)) => Ok(SqlValue::Float(*v as f64)),
         (SqlValue::Text(_), Literal::Text(v)) => Ok(SqlValue::Text(v.clone())),
         (SqlValue::Blob(_), Literal::Blob(v)) => Ok(SqlValue::Blob(v.clone())),
+        (_, Literal::Null) => Ok(SqlValue::Null),
         _ => Err(Err::new(
             ErrCode::TypeMismatch,
             "HAVING literal type mismatch",
@@ -545,11 +574,6 @@ fn exec_group_select(
     }
     let mut out_rows = Vec::new();
     for (key, rows) in &groups {
-        if let Some(limit) = stmt.limit
-            && out_rows.len() as u64 >= limit
-        {
-            break;
-        }
         let mut keep = true;
         for cond in &stmt.having {
             let (_, lhs) = agg_value(&cond.agg, &cond.arg, rows, schema)?;
@@ -578,6 +602,7 @@ fn exec_group_select(
         }
         out_rows.push(row);
     }
+    slice_rows(&mut out_rows, stmt.offset, stmt.limit);
     Ok(ExecResult::Rows(QueryResult {
         columns,
         rows: out_rows,
@@ -622,13 +647,15 @@ fn join_col_def<'a>(
 
 fn join_row_values(
     left: &TableSchema,
-    lrow: &RowRec,
+    lrow: Option<&RowRec>,
     right: &TableSchema,
     rrow: Option<&RowRec>,
 ) -> BTreeMap<String, SqlValue> {
     let mut vals = BTreeMap::new();
     for c in &left.columns {
-        let v = lrow.values.get(&c.name).cloned().unwrap_or(SqlValue::Null);
+        let v = lrow
+            .and_then(|r| r.values.get(&c.name).cloned())
+            .unwrap_or(SqlValue::Null);
         vals.insert(format!("{}.{}", left.name, c.name), v.clone());
         if !right.columns.iter().any(|r| r.name == c.name) {
             vals.insert(c.name.clone(), v);
@@ -725,16 +752,18 @@ fn exec_join_select(
     let left_col = left_key.rsplit('.').next().unwrap_or(&left_key);
     let right_col = right_key.rsplit('.').next().unwrap_or(&right_key);
     let mut joined = Vec::new();
+    let mut right_matched = vec![false; rrows.len()];
     for lr in &lrows {
         let mut matched = false;
-        for rr in &rrows {
+        for (ri, rr) in rrows.iter().enumerate() {
             let lv = lr.values.get(left_col).cloned().unwrap_or(SqlValue::Null);
             let rv = rr.values.get(right_col).cloned().unwrap_or(SqlValue::Null);
             if !eval_compare(&lv, &CmpOp::Eq, &rv)? {
                 continue;
             }
             matched = true;
-            let values = join_row_values(&left, lr, &right, Some(rr));
+            right_matched[ri] = true;
+            let values = join_row_values(&left, Some(lr), &right, Some(rr));
             let mut row_key = lr.row_key.clone();
             row_key.push(0);
             row_key.extend_from_slice(&rr.row_key);
@@ -743,10 +772,24 @@ fn exec_join_select(
                 joined.push(row);
             }
         }
-        if !matched && join.kind == JoinKind::Left {
-            let values = join_row_values(&left, lr, &right, None);
+        if !matched && matches!(join.kind, JoinKind::Left | JoinKind::Full) {
+            let values = join_row_values(&left, Some(lr), &right, None);
             let mut row_key = lr.row_key.clone();
             row_key.push(0);
+            let row = RowRec { row_key, values };
+            if matches_join_filter(&row, &stmt.filter, &left, &right)? {
+                joined.push(row);
+            }
+        }
+    }
+    if matches!(join.kind, JoinKind::Right | JoinKind::Full) {
+        for (ri, rr) in rrows.iter().enumerate() {
+            if right_matched[ri] {
+                continue;
+            }
+            let values = join_row_values(&left, None, &right, Some(rr));
+            let mut row_key = vec![0, 0];
+            row_key.extend_from_slice(&rr.row_key);
             let row = RowRec { row_key, values };
             if matches_join_filter(&row, &stmt.filter, &left, &right)? {
                 joined.push(row);
@@ -791,9 +834,7 @@ fn exec_join_select(
         }
         a.row_key.cmp(&b.row_key)
     });
-    if let Some(limit) = stmt.limit {
-        joined.truncate(limit as usize);
-    }
+    slice_rows(&mut joined, stmt.offset, stmt.limit);
     let mut out_rows = Vec::new();
     for r in joined {
         let mut row = Vec::new();
@@ -888,9 +929,7 @@ fn exec_select(db: &mut Database, stmt: &SelectStmt) -> Result<ExecResult, Err> 
                 val,
             ]);
         }
-        if let Some(limit) = stmt.limit {
-            rows.truncate(limit as usize);
-        }
+        slice_rows(&mut rows, stmt.offset, stmt.limit);
         return Ok(ExecResult::Rows(QueryResult {
             columns: vec!["ts".into(), "seq".into(), "value".into()],
             rows,
@@ -999,11 +1038,7 @@ fn exec_select(db: &mut Database, stmt: &SelectStmt) -> Result<ExecResult, Err> 
             }
         }
         let mut rows = vec![row];
-        if let Some(limit) = stmt.limit
-            && limit == 0
-        {
-            rows.clear();
-        }
+        slice_rows(&mut rows, stmt.offset, stmt.limit);
         return Ok(ExecResult::Rows(QueryResult {
             columns: cols,
             rows,
@@ -1044,9 +1079,7 @@ fn exec_select(db: &mut Database, stmt: &SelectStmt) -> Result<ExecResult, Err> 
         }
         a.row_key.cmp(&b.row_key)
     });
-    if let Some(limit) = stmt.limit {
-        filtered.truncate(limit as usize);
-    }
+    slice_rows(&mut filtered, stmt.offset, stmt.limit);
     let mut out_rows = Vec::new();
     for r in filtered {
         let mut row = Vec::new();
@@ -1107,14 +1140,24 @@ fn exec_update(
             let hist = db.history(table, &r.row_key, &cdef.family, cdef.name.as_bytes(), None)?;
             let max_ts = hist.iter().map(|v| v.ts).max().unwrap_or(0);
             let ts = now.max(max_ts);
-            ops.push(WriteOp::Put {
-                table: table.to_string(),
-                row_key: r.row_key.clone(),
-                family: cdef.family.clone(),
-                qualifier: cdef.name.as_bytes().to_vec(),
-                ts: Some(ts),
-                value: value_to_bytes(cdef, val)?,
-            });
+            if matches!(val, SqlValue::Null) {
+                ops.push(WriteOp::Delete {
+                    table: table.to_string(),
+                    row_key: r.row_key.clone(),
+                    family: cdef.family.clone(),
+                    qualifier: cdef.name.as_bytes().to_vec(),
+                    ts: Some(ts),
+                });
+            } else {
+                ops.push(WriteOp::Put {
+                    table: table.to_string(),
+                    row_key: r.row_key.clone(),
+                    family: cdef.family.clone(),
+                    qualifier: cdef.name.as_bytes().to_vec(),
+                    ts: Some(ts),
+                    value: value_to_bytes(cdef, val)?,
+                });
+            }
         }
     }
     db.write_batch(ops)?;
@@ -1161,6 +1204,99 @@ fn exec_delete(db: &mut Database, table: &str, filter: &Filter) -> Result<ExecRe
     })
 }
 
+fn format_sql_param(v: &SqlValue) -> Result<String, Err> {
+    match v {
+        SqlValue::Null => Ok("NULL".into()),
+        SqlValue::Int(x) => Ok(x.to_string()),
+        SqlValue::Float(x) => {
+            if !x.is_finite() {
+                return Err(Err::new(
+                    ErrCode::TypeMismatch,
+                    "non-finite FLOAT parameter",
+                ));
+            }
+            let mut s = format!("{x}");
+            if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                s.push_str(".0");
+            }
+            Ok(s)
+        }
+        SqlValue::Text(s) => Ok(format!("'{}'", s.replace('\'', "''"))),
+        SqlValue::Blob(b) => {
+            let mut out = String::with_capacity(3 + b.len() * 2);
+            out.push_str("X'");
+            for x in b {
+                out.push_str(&format!("{x:02X}"));
+            }
+            out.push('\'');
+            Ok(out)
+        }
+    }
+}
+
+/// Substitute `?` placeholders outside string literals and `--` comments with
+/// safely rendered SQL literals. Placeholders are positional and 1:1 with
+/// `params`; a count mismatch returns `InvalidArg`.
+pub fn bind_params(sql: &str, params: &[SqlValue]) -> Result<String, Err> {
+    let mut out = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    let mut in_quote = false;
+    let mut idx = 0usize;
+    while let Some(c) = chars.next() {
+        if in_quote {
+            out.push(c);
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    out.push(chars.next().unwrap());
+                } else {
+                    in_quote = false;
+                }
+            }
+            continue;
+        }
+        if c == '\'' {
+            in_quote = true;
+            out.push(c);
+            continue;
+        }
+        if c == '-' && chars.peek() == Some(&'-') {
+            out.push(c);
+            out.push(chars.next().unwrap());
+            for x in chars.by_ref() {
+                out.push(x);
+                if x == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if c == '?' {
+            let param = params
+                .get(idx)
+                .ok_or_else(|| Err::new(ErrCode::InvalidArg, "too few SQL parameters provided"))?;
+            idx += 1;
+            out.push_str(&format_sql_param(param)?);
+        } else {
+            out.push(c);
+        }
+    }
+    if idx != params.len() {
+        return Err(Err::new(
+            ErrCode::InvalidArg,
+            "too many SQL parameters provided",
+        ));
+    }
+    Ok(out)
+}
+
+pub fn execute_params(
+    db: &mut Database,
+    sql: &str,
+    params: &[SqlValue],
+) -> Result<ExecResult, Err> {
+    let bound = bind_params(sql, params)?;
+    execute(db, &bound)
+}
 pub fn execute(db: &mut Database, sql: &str) -> Result<ExecResult, Err> {
     let mut parser = Parser::new(sql)?;
     let stmt = parser.parse_statement()?;

@@ -214,7 +214,8 @@ silently skipping.
 
 Partition-filtered pull: `ysdb pull ... --partition <name>` sends the partition
 name in the request (`filter_len u16`, filter bytes after `since`). The server
-resolves the range from the source topology, always includes catalog ops
+resolves each range from the source topology (a row is included if it falls in
+any requested partition), always includes catalog ops
 (CreateTable/DropTable), includes Put/Delete ops whose row key satisfies
 `start <= key < end`, and emits each included op as a one-op batch preserving its
 original source seq. The destination calls `apply_filtered_log_bytes`, which
@@ -286,7 +287,7 @@ DROP TABLE t;
 INSERT INTO t (id, temperature, payload) VALUES ('dev-01', 23.5, X'0102FF');
 
 SELECT * | col | COUNT(*) | SUM(col) | MIN(col) | MAX(col), ...
-  FROM t [[INNER | LEFT [OUTER]] JOIN t2 ON t.col = t2.col]
+  FROM t [[INNER | LEFT | RIGHT | FULL [OUTER]] JOIN t2 ON t.col = t2.col]
   [AS OF TIMESTAMP 'YYYY-MM-DD HH:MM:SS[.ffffff]']
   [WHERE col (=|!=|<|<=|>|>=) lit [AND ...]]
   [ORDER BY col [ASC|DESC], ...]
@@ -299,6 +300,13 @@ DELETE FROM t [WHERE cond];
 ALTER TABLE t ADD [COLUMN] col TYPE [FAMILY f];
 ALTER TABLE t DROP [COLUMN] col;
 ```
+
+Parameter binding: Rust `bind_params`/`execute_params` replace positional `?`
+placeholders outside string literals and `--` comments with typed literals
+(TEXT single-quote doubling, BLOB hex, finite FLOAT with decimal suffix) and
+accept `NULL` (rendered as SQL `NULL`), reject parameter-count mismatches and
+non-finite FLOAT values; SQL/C ABI prepared
+statements keep their existing immediate-execution behavior.
 
 Transaction syntax: `BEGIN [TRANSACTION]; ... COMMIT [TRANSACTION]` or
 `ROLLBACK [TRANSACTION]`. BEGIN/COMMIT/ROLLBACK and DML/DQL may be mixed as
@@ -314,7 +322,8 @@ savepoint and discarding later ones; release discards the named and later
 savepoints. Duplicate names report `Exists`, missing names/savepoint operations
 outside a transaction report `NotFound`/`SQL_SEMANTIC`.
 
-JOIN semantics: one `[INNER]` or `LEFT [OUTER] JOIN` of two different tables with a single
+JOIN semantics: one `[INNER]`, `LEFT [OUTER]`, `RIGHT [OUTER]` or `FULL [OUTER]`
+JOIN of two different tables with a single
 equality predicate `ON left = right`; either side must resolve to a column of
 a different table. Names may be qualified (`table.col`) or unqualified when
 unambiguous across both tables; ambiguous unqualified names report
@@ -323,7 +332,9 @@ keys for columns unique to one side; output labels preserve the requested
 name (`*` expands to `left.col`, `right.col`). WHERE, ORDER BY and LIMIT work
 on joined rows; GROUP BY/HAVING, aggregates, HISTORY and self-JOIN are
 rejected. LEFT JOIN emits unmatched left rows with NULL right-side cells
-after applying ON matching; WHERE then filters joined rows as usual. Joins
+after applying ON matching; RIGHT JOIN emits unmatched right rows with NULL
+left-side cells; FULL OUTER JOIN emits both unmatched sides. WHERE then filters
+joined rows as usual. Joins
 respect AS OF / AS KNOWN / AS OF SNAPSHOT by collecting both
 sides under the same temporal/sequence bound.
 
@@ -391,6 +402,9 @@ rename/GC and new log segment creation.
   compaction; joint verification against `sim` state/report/checkpoint/journal
   fixtures; C/C++ ABI compile/link/run checks; reproducible benchmarks with
   allocation tracking documented in `docs/BENCHMARKS.md`.
+- `StdFs::rename_replace` uses Win32 `MoveFileExW` with
+  `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows and
+  `std::fs::rename` on POSIX; Unix `sync_dir` fsyncs the parent directory.
 - File-system abstraction supports fault injection (fail after N writes, short
   write, sync failure) using Win32 `FlushFileBuffers`, `MoveFileExW` atomic
   replace, `LockFileEx`.
@@ -458,6 +472,15 @@ rename/GC and new log segment creation.
 - Memory safety: `-W4`, bounded parsing, RAII, ASan/UBSan, fuzzing, TSAN for
   concurrency.
 - Time base: UTC microseconds via injectable Clock; tests use a fixed clock.
+
+
+
+
+
+
+
+
+
 
 
 

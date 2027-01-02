@@ -215,3 +215,101 @@ fn remove_db_prefix(path: &std::path::Path) {
         }
     }
 }
+
+fn run_child_on(path: &std::path::Path, scenario: &str) {
+    let status = Command::new(CHILD)
+        .arg(path)
+        .arg(scenario)
+        .status()
+        .expect("spawn crash child");
+    assert!(
+        !status.success(),
+        "child scenario {scenario} must abort, got {status:?}"
+    );
+}
+
+fn corrupt_newest_manifest_slot(path: &std::path::Path) {
+    let mut mpath = path.as_os_str().to_os_string();
+    mpath.push(".manifest");
+    let mut bytes = std::fs::read(&mpath).unwrap();
+    let g0 = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+    let g1 = u64::from_le_bytes(bytes[64 * 1024 + 4..64 * 1024 + 12].try_into().unwrap());
+    let newest = if g0 >= g1 { 0 } else { 1 };
+    bytes[newest * 64 * 1024 + 20] ^= 0xFF;
+    std::fs::write(&mpath, bytes).unwrap();
+}
+
+#[test]
+fn child_abort_during_background_compaction_recovers_and_cleans_bg() {
+    let dir = temp_test_dir("crash_bg_compact");
+    let path = crash_run(&dir, "bg_compaction_write");
+    let db = Database::open(&path).unwrap();
+    let bgs: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".bg"))
+        .collect();
+    assert!(bgs.is_empty(), "stale bg files: {bgs:?}");
+    for i in 0..20 {
+        let key = format!("r{i:02}");
+        assert_eq!(
+            db.get("t", key.as_bytes(), "cf_default", b"c").unwrap(),
+            Some(b"first".to_vec())
+        );
+    }
+    for i in 20..40 {
+        let key = format!("r{i:02}");
+        assert_eq!(
+            db.get("t", key.as_bytes(), "cf_default", b"c").unwrap(),
+            Some(b"second".to_vec())
+        );
+    }
+    db.verify_integrity().unwrap();
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn child_abort_mid_transaction_commit_records_are_discarded() {
+    let dir = temp_test_dir("crash_tx_commit");
+    let path = crash_run(&dir, "tx_commit_partial");
+    let db = Database::open(&path).unwrap();
+    assert_eq!(
+        db.get("t", b"base", "cf_default", b"c").unwrap(),
+        Some(b"committed".to_vec())
+    );
+    assert_eq!(db.get("t", b"tx", "cf_default", b"c").unwrap(), None);
+    db.verify_integrity().unwrap();
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn child_abort_during_manifest_heal_keeps_fallback_and_repairs_on_reopen() {
+    let dir = temp_test_dir("crash_manifest_heal");
+    let path = dir.join("manifest_heal_write.yb");
+    {
+        let mut db = Database::open(&path).unwrap();
+        db.create_table(ysdb::core::catalog::TableSchema::simple("t"))
+            .unwrap();
+        db.put("t", b"k", "cf_default", b"c", b"base").unwrap();
+        db.flush().unwrap();
+        db.create_snapshot("s").unwrap();
+    }
+    corrupt_newest_manifest_slot(&path);
+    run_child_on(&path, "manifest_heal_write");
+    let db = Database::open(&path).unwrap();
+    assert!(db.recovery_info().manifest_fallback);
+    assert!(db.recovery_info().manifest_repaired);
+    assert_eq!(
+        db.get("t", b"k", "cf_default", b"c").unwrap(),
+        Some(b"base".to_vec())
+    );
+    db.verify_integrity().unwrap();
+    drop(db);
+    let again = Database::open(&path).unwrap();
+    assert!(!again.recovery_info().manifest_fallback);
+    again.verify_integrity().unwrap();
+    drop(again);
+    let _ = std::fs::remove_dir_all(&dir);
+}
